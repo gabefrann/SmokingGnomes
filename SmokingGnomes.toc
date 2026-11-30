@@ -15,5 +15,6 @@ Bounty.lua
 Ledger.lua
 Hall.lua
 Payroll.lua
+Awards.lua
 UI.lua
 Gank.lua

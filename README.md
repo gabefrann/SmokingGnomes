@@ -66,6 +66,33 @@ Last week's top harvester is **Employee of the Week** for the following week. Th
 - When you log in, guildmates send only the kills made since you were last online.
 - Counting starts with version 0.8.0. Earlier kills aren't included.
 
+## Commendations
+The **Lab Log** has two views: **Harvests** (your recent kills and career) and **Commendations**. Type `/gnomes commendations` to open it there.
+
+| Row | Commendation | How |
+|---|---|---|
+| Output | First Day on the Job | Harvest your first gnome |
+| | Quota Met | 10 gnomes |
+| | Overtime | 50 gnomes |
+| | Productivity Bonus | 100 gnomes |
+| | Shareholder Value | 250 gnomes |
+| Field work | Bulk Order | 3 gnomes within 5 minutes |
+| | Senior Management | A level 60 gnome, at level 60 |
+| | Customer Retention | The same gnome 5 times |
+| | Field Trip | Gnomes in 10 different zones |
+| | Hostile Takeover | A gnome in an Alliance capital or starting zone |
+| Corporate | Employee of the Week | Be the week's top scorer |
+| | Whistleblower | Collect a Corporate Spy bounty |
+| | Diversified Portfolio | 100 Alliance kills in the open world |
+| | ??? | Hidden until you earn it |
+| | Chief Medical Officer | Reach the top of the job ladder (250 honorable gnomes) |
+
+- Earning one shows a popup, after the kill popup. Nothing is posted in guild chat.
+- A **gold star** marks the first guildmate to earn each one. Hover a badge to see when and where you earned it, your progress, and who else has it.
+- Guildmates see "Commendations: 7 of 15" in your tooltip.
+- **From before this version:** the first time you log in with it, you get every commendation your saved data already proves, marked "earned before records began". Those never count as firsts. Zones and kill times only go back as far as the addon has kept them (your last 25 kills and 30 days of company kills).
+- Commendations travel in your signed record, like your kill counts. Guildmates check that they add up (Quota Met needs 10 gnomes), and they never go away.
+
 ## Guild crest
 The window and popups use the logo file. `/gnomes crest` shows what the game itself gives for the guild's tabard emblem, large, and prints its file number and colours, which is what the logo is rebuilt from. `/gnomes crest on` tries drawing that live crest in the window instead, and `/gnomes crest off` switches back.
 
@@ -87,7 +114,7 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 ## Rules
 - **Gnome:** your killing blow (or your pet's) on a player whose race is Gnome.
 - **Assist:** a gnome killed by someone in your party or raid, or a gnome that dies near you while you're awarded honor for it (you helped, even if the killer isn't grouped with you). Assists score no points and are used only to break ties.
-- **PvP tab:** every Alliance player you (or your pet) kill in the open world, gnome or not, this week and lifetime. It's for general PvP stats; points, titles and Employee of the Week still come from gnomes only. Counting starts from version 0.17; earlier kills there are only your gnomes.
+- **PvP tab:** every Alliance player you (or your pet) kill in the open world, gnome or not, this week and lifetime. It's for general PvP stats; points, titles and Employee of the Week still come from gnomes only. Counting starts from version 0.17; earlier kills there are only your gnomes. Its **Zones** switch shows the hunting grounds: zones ranked by company gnome kills this month and all time (counted from 0.22). From 0.22 every harvest also records where on the map it happened.
 - **World PvP only:** kills in battlegrounds and arenas don't count.
 - **Weekly points:** the Production Report's "This week" view ranks by points. Each gnome scores by its level against yours, so a fair fight is worth the same at level 20 as at 60:
 
@@ -126,6 +153,8 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 | `/gnomes prize <gold>` | Officers: set the weekly bonus (0 for none) |
 | `/gnomes paid` | Officers: mark the latest bonus as paid |
 | `/gnomes welcome` | Show the short how-it-works page again (it opens by itself the first time) |
+| `/gnomes commendations` | Open the Lab Log on your commendations |
+| `/gnomes demo` | Fill the window with a made-up company for screenshots. Nothing is saved or sent; it ends on `/gnomes demo`, closing the window or combat |
 | `/gnomes ranks` | Every job title, the honorable gnomes it takes and its weekly salary, with your place marked |
 | `/gnomes payroll` | Open the Payroll view: last week's salaries |
 | `/gnomes payroll paid` | Officers: mark last week's payroll as paid |
@@ -133,6 +162,7 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 | `/gnomes spies` | List suspected corporate spies in chat |
 | `/gnomes spy <name> [reward]` | Officers: report a corporate spy (leave the name out to use your target) |
 | `/gnomes spy cancel <name>` | Officers: withdraw your report |
+| `/gnomes who` | Officers: who in the guild has the addon and which version, plus guildmates online without it and how many have never been seen with it |
 | `/gnomes toast` | Turn popups on or off |
 | `/gnomes gank` | Gank mode on or off |
 | `/gnomes settings` | Window size, background opacity and switches |
@@ -153,6 +183,7 @@ Keep `## Version: @project-version@` in the `.toc`; the release build fills it i
 | `/gnomes sync` | Ask the guild for fresh numbers |
 | `/gnomes test` | Show a fake kill popup. Your numbers don't change. |
 | `/gnomes test promo` | Show a fake promotion popup |
+| `/gnomes test commendation` | Show a fake commendation popup. Nothing is earned. |
 | `/gnomes check` | Self-test the anti-tamper signing |
 
 ## Test plan (before sharing)
@@ -163,3 +194,4 @@ Keep `## Version: @project-version@` in the `.toc`; the release build fills it i
 5. Relay: player A kills a gnome while player B is online and player C is offline. When C logs in, A's kill should appear on C's board even if A has logged off.
 6. Kill a real gnome in the open world. Check the popup, the board, and that a guildmate sees your new count.
 7. Corporate spies: an officer reports one. A guildmate online should get the popup and see it on the **Spies** tab. Kill the spy and check that both of you see it as eliminated.
+8. Commendations: open the Lab Log and switch to **Commendations**. Badges you've already earned show in colour, the rest grey with progress. Hover a few. `/gnomes test commendation` shows the popup. Kill 3 gnomes within 5 minutes: the Bulk Order popup should follow the third kill popup, not cover it.

@@ -241,7 +241,9 @@ local band, heads, dash, card, strip, careerBox, stats, statsNote, footL, footR,
 local settingsPanel, helpPanel, commandsBtn, welcome
 local mode = "week"
 local boardPeriod = "week" -- the Production Report's switch: "week" or "all"
-local periodSwitch
+local labView = "mine"     -- the Lab Log's switch: "mine" (harvests) or "awards" (commendations)
+local pvpView = "pvp"      -- the PvP tab's switch: "pvp" (players) or "zones" (hunting grounds)
+local periodSwitch, labSwitch, pvpSwitch, awardsPanel
 local lastMode
 local champion -- last week's winner, refreshed with the window
 local offsets = {} -- first row shown, per page (mouse-wheel scrolling)
@@ -421,6 +423,8 @@ local function bottomSpace()
 		return 96
 	elseif mode == "mine" then
 		return 78
+	elseif mode == "awards" or mode == "zones" then
+		return 28
 	elseif mode == "recall" then
 		return form:IsShown() and 72 or 28
 	elseif mode == "settings" then
@@ -586,11 +590,18 @@ local function makeRow()
 	end
 	r.dashes:Hide()
 	r.rank = ptext(r, 11, "muted", "CENTER", NUM)
-	-- Medal ring: a fixed spot at the start of the row (even sizes, so it lands on whole pixels).
+	-- Rank box: one square at the start of the row holding the medal ring and the
+	-- number, ringed or not, so every rank shares one centre. snapRanks() puts it on
+	-- whole screen pixels after each layout, at any window size.
+	-- The box is only an anchor: the rings stay textures of the row itself, because a
+	-- child frame would draw over the row's text and hide the number.
+	r.medal = CreateFrame("Frame", nil, r)
+	r.medal:SetSize(18, 18)
+	r.medal:SetPoint("CENTER", r, "LEFT", 9, 0)
 	r.ringO = disc(r, 18, "ARTWORK", 0)
 	r.ringI = disc(r, 14, "ARTWORK", 1)
-	r.ringO:SetPoint("CENTER", r, "LEFT", 9, 0)
-	r.ringI:SetPoint("CENTER", r, "LEFT", 9, 0)
+	r.ringO:SetPoint("CENTER", r.medal, "CENTER")
+	r.ringI:SetPoint("CENTER", r.medal, "CENTER")
 	r.pRing = disc(r, 28, "ARTWORK", 0)
 	r.portrait = r:CreateTexture(nil, "ARTWORK", nil, 2)
 	r.portrait:SetSize(24, 24)
@@ -605,7 +616,7 @@ local function makeRow()
 	r.tag = ptext(r, 9, "red", "LEFT", NUM)
 	r.c1 = ptext(r, 12, "ink", "RIGHT", NUM_BOLD)
 	r.c2 = ptext(r, 12, "muted", "RIGHT", NUM)
-	r.pill = makePill(r, 60)
+	r.pill = makePill(r, 64)
 	r.x = withdrawButton(r)
 	r:EnableMouse(true)
 	r:SetScript("OnEnter", function(self)
@@ -662,10 +673,11 @@ local function setupRow(r, s, h)
 	ink(r.c2, "muted")
 	ink(r.rank, "muted")
 	local x = 0
+	r.ranked = s.rank and true or false
 	if s.rank then
 		r.rank:SetWidth(18)
 		r.rank:SetJustifyH("CENTER")
-		r.rank:SetPoint("LEFT", 0, s.two and 0 or 0)
+		r.rank:SetPoint("CENTER", r.medal, "CENTER", 0, 0)
 		x = 24
 	elseif s.when then
 		r.rank:SetWidth(34)
@@ -712,21 +724,32 @@ local function setupRow(r, s, h)
 		right = right + s.c1W + 6
 	end
 	r.nameMax = CW - x - right
+	r.sub:SetWidth(r.nameMax) -- the detail line never runs under the number columns
 	paintRowBg(r)
 end
 
 -- Medal ring for ranks 1-3, plain number after.
+-- Size of one screen pixel in this region's units (nil if the client can't say).
+local function pixelSize(region)
+	local ok, _, h = pcall(GetPhysicalScreenSize)
+	local scale = region:GetEffectiveScale()
+	if not ok or type(h) ~= "number" or h <= 0 or not scale or scale <= 0 then
+		return nil
+	end
+	return 768 / (h * scale)
+end
+
+-- Optical centring for the narrow font, in units (positive = right / up). Measured in
+-- game on 30 Nov 2026 with snapRanks: -0.8 left every digit 2.5 px low, and the 1
+-- sat 1.5 px left of the ring's centre.
+local DIGIT_NUDGE = { 0.35, 0.5, 0.25 }
+local DIGIT_DROP = 0.3
+
 local function setRank(r, rank)
 	r.rank:SetText(rank)
+	r.rank.nudge = DIGIT_NUDGE[rank] or 0
 	local m = rank <= 3 and T.medals[rank]
 	if m then
-		-- The digit sits on the ring's own centre (text sized to the digit, not a fixed box).
-		r.rank:ClearAllPoints()
-		r.rank:SetWidth(0)
-		-- Per-digit nudge, measured in game: the 1's stroke sits right of its glyph box,
-		-- and all digits sit a touch high in the narrow font.
-		local nudge = ({ -0.3, 0.5, 0.25 })[rank] or 0
-		r.rank:SetPoint("CENTER", r.ringO, "CENTER", nudge, -0.8)
 		tint(r.ringO, m)
 		tint(r.ringI, T.paper)
 		r.ringO:Show()
@@ -734,6 +757,33 @@ local function setRank(r, rank)
 		r.rank:SetTextColor(m[1], m[2], m[3])
 	else
 		ink(r.rank, "muted")
+	end
+end
+
+-- Put every rank box on whole screen pixels, with an even pixel size, so its centre
+-- falls on a pixel edge; the ring and the number then line up at any window size.
+-- Runs after each layout and after the window is moved.
+local function snapRanks()
+	for _, r in ipairs(rows or {}) do
+		local left, top, bottom = r:IsShown() and r.ranked and r:GetLeft(), r:GetTop(), r:GetBottom()
+		local px = left and top and bottom and pixelSize(r)
+		if px then
+			local function whole(v)
+				return math.floor(v / px + 0.5) * px
+			end
+			local size = 2 * math.max(1, math.floor(9 / px + 0.5)) * px -- about 18 units, even pixels
+			local inner = size - 2 * math.max(1, math.floor(2 / px + 0.5)) * px
+			local x0 = whole(left + 9 - size / 2)
+			local y0 = whole((top + bottom) / 2 + size / 2)
+			r.medal:ClearAllPoints()
+			r.medal:SetPoint("TOPLEFT", r, "TOPLEFT", x0 - left, y0 - top)
+			r.medal:SetSize(size, size)
+			r.ringO:SetSize(size, size)
+			r.ringI:SetSize(inner, inner)
+			r.rank:ClearAllPoints()
+			r.rank:SetWidth(size)
+			r.rank:SetPoint("CENTER", r.medal, "CENTER", whole(r.rank.nudge or 0), whole(DIGIT_DROP))
+		end
 	end
 end
 
@@ -957,6 +1007,10 @@ local function refreshBoard()
 		periodSwitch.paint()
 		place(periodSwitch, 16)
 		cursor = cursor + 12
+	elseif mode == "pvp" then
+		pvpSwitch.paint()
+		place(pvpSwitch, 16)
+		cursor = cursor + 12
 	end
 
 	local list = {}
@@ -977,7 +1031,12 @@ local function refreshBoard()
 		local _, pts = SG.lastWeekWinner()
 		band.pts:SetText(pts .. " pts")
 		local room = CW - 36 - math.ceil(band.label:GetStringWidth()) - 6 - math.ceil(band.pts:GetStringWidth()) - 16
-		fitText(band.name, SG.shortName(champion), room)
+		-- The full name if it fits (shrinking a size or two), else the first name: never "Zul'mar...".
+		local full = SG.shortName(champion)
+		fitText(band.name, full, room)
+		if band.name:IsTruncated() then
+			fitText(band.name, full:match("^(%S+)") or full, room)
+		end
 		place(band, 26)
 		cursor = cursor + 12
 	end
@@ -1049,6 +1108,64 @@ local function refreshBoard()
 	end
 end
 
+-- PvP tab, Zones: the hunting grounds. Zones ranked by company gnome kills this month
+-- (the 30 days of kill records every client keeps), then all time (kept for good from
+-- 0.22 on). Every harvest made with 0.22 or later also carries its spot on the map.
+local function refreshZones()
+	setHead("FIELD REPORT", nil, "Where the company harvests its gnomes.")
+	pvpSwitch.paint()
+	place(pvpSwitch, 16)
+	cursor = cursor + 12
+
+	local list = {}
+	for _, z in ipairs(ns.Ledger.Zones()) do
+		if z.n > 0 or z.month > 0 then
+			list[#list + 1] = z
+		end
+	end
+	local month = 0
+	for _, z in ipairs(list) do
+		month = month + z.month
+	end
+	if #list == 0 then
+		empty:SetText("No hunting grounds on record yet.\n\nEvery gnome the company harvests\nputs its zone on this list.")
+		empty:Show()
+	else
+		setHeads({ c0 = "NO.", name = "ZONE", nameX = 24, c1 = "MONTH", c1W = 44, c2 = "ALL TIME", c2W = 56 })
+		local off = firstRow(#list, PAGE_ROWS)
+		for i = 1, PAGE_ROWS do
+			local idx = off + i
+			local z = list[idx]
+			if z then
+				local r = rows[i]
+				setupRow(r, { rank = true, c1W = 44, c2W = 56 }, ROW_H)
+				setRank(r, idx)
+				setName(r, z.zone)
+				r.c1:SetText(z.month)
+				r.c2:SetText(z.n)
+				r.tipColor = ACCENT
+				r.tip = { z.zone, ("%d gnome%s this month, %d all time"):format(z.month, z.month == 1 and "" or "s", z.n) }
+				if z.last and z.lastBy then
+					r.tip[#r.tip + 1] = ("Last harvest: %s, %s"):format(SG.shortName(z.lastBy), SG.ago(z.last))
+				end
+				place(r)
+				if idx == 3 and #list > 3 then
+					r.line:Hide()
+					r.dashes:Show()
+				end
+			end
+		end
+	end
+	local since = SG.db.zonesSince
+	footL:SetText(since and ("Counting since " .. date("%d %b %Y", since)) or "")
+	footR:SetText(("Company this month: |cff%s%d|r gnome%s"):format(hex(T.ink), month, month == 1 and "" or "s"))
+end
+
+-- "Grimtusk" from "Grimtusk Bloodfang": the short form for crowded detail lines.
+local function firstName(name)
+	return (SG.shortName(name) or ""):match("^(%S+)") or SG.shortName(name)
+end
+
 local function refreshRecalls()
 	local list = ns.Bounty.List()
 	local now = SG.now()
@@ -1067,9 +1184,9 @@ local function refreshRecalls()
 	if best then
 		local b = list[best].b
 		setPortrait(card.portrait, b.target)
-		fitText(card.name, b.target, CW - 66 - 70)
-		card.detail:SetText(("By %s  ·  %s left"):format(SG.shortName(b.poster), SG.duration(b.expires - now)))
-		fitText(card.reward, b.reward, 64)
+		fitText(card.name, b.target, CW - 66 - 12)
+		card.detail:SetText(("By %s  ·  %s left"):format(firstName(b.poster), SG.duration(b.expires - now)))
+		fitText(card.reward, b.reward, 90)
 		card.tip = { b.target, "Reward: " .. b.reward, ("Posted by %s, %s"):format(SG.shortName(b.poster), SG.ago(b.created)),
 			"Kill them in the open world to claim it." }
 		if b.poster == SG.myName then
@@ -1088,14 +1205,14 @@ local function refreshRecalls()
 		end
 	end
 	if #cases > 0 then
-		setHeads({ name = "OTHER CASES", c1 = "REWARD", c1W = 38, c2 = "STATUS", c2W = 60 })
+		setHeads({ name = "OTHER CASES", c1 = "REWARD", c1W = 34, c2 = "STATUS", c2W = 64 })
 		local off = firstRow(#cases, CASE_ROWS)
 		for i = 1, CASE_ROWS do
 			local row = cases[off + i]
 			if row then
 				local r, b, state = rows[i], row.b, row.state
 				local mine = state == "open" and b.poster == SG.myName
-				setupRow(r, { portrait = true, two = true, pill = 60, c1W = 38, x = mine }, CASE_H)
+				setupRow(r, { portrait = true, two = true, pill = 64, c1W = 34, x = mine }, CASE_H)
 				setPortrait(r.portrait, b.target)
 				setName(r, b.target, ns.Gank and ns.Gank.Seen and ns.Gank.Seen(b.target))
 				fitText(r.c1, b.reward, 40)
@@ -1105,7 +1222,7 @@ local function refreshRecalls()
 					tint(r.pRing, T.red)
 					r.pill:Set("AT LARGE", "red")
 					ink(r.c1, "gold")
-					r.sub:SetText(("By %s  ·  %s left"):format(SG.shortName(b.poster), SG.duration(b.expires - now)))
+					r.sub:SetText(("By %s  ·  %s left"):format(firstName(b.poster), SG.duration(b.expires - now)))
 					r.tip[#r.tip + 1] = "Kill them in the open world to claim it."
 					if b.poster == SG.myName then
 						r.cancelTarget = b.target
@@ -1117,7 +1234,7 @@ local function refreshRecalls()
 					tint(r.pRing, T.accent)
 					r.pill:Set("ELIMINATED", "accent")
 					ink(r.c1, "accent")
-					r.sub:SetText(("by %s%s  ·  %s"):format(c.claimer == SG.myName and "you" or SG.shortName(c.claimer), where, SG.ago(c.t)))
+					r.sub:SetText(("by %s  ·  %s"):format(c.claimer == SG.myName and "you" or firstName(c.claimer), SG.ago(c.t)))
 					r.tip[#r.tip + 1] = ("Eliminated by %s%s, %s"):format(SG.shortName(c.claimer), where, SG.ago(c.t))
 				else
 					tint(r.pRing, T.muted)
@@ -1143,6 +1260,9 @@ end
 local function refreshMine()
 	local list = SG.db.recent[SG.myName] or {}
 	setHead("LAB LOG", nil, #list > 0 and ("Your last %d harvests."):format(#list) or "Your harvests show up here.")
+	labSwitch.paint()
+	place(labSwitch, 16)
+	cursor = cursor + 12
 	if #list > 0 then
 		setHeads({ c0 = "WHEN", name = "GNOME", nameX = 40, c2 = "POINTS", c2W = 44 })
 		local off = firstRow(#list, PAGE_ROWS)
@@ -1206,6 +1326,94 @@ local function refreshMine()
 	end
 	careerBox.payNext:SetText(nextPay)
 	careerBox:Show()
+end
+
+-- Lab Log, Commendations view: a summary, three rows of five badges, latest and next.
+local AWARD_RING = { 0.788, 0.651, 0.290 }  -- gold, like the crest ring
+local AWARD_LOCK = { 0.353, 0.275, 0.125 }  -- dull bronze
+
+local function dayLabel(t)
+	return (date("%d %b", t):gsub("^0", ""))
+end
+
+local function awardTooltip(b)
+	local r = b.row
+	if not r then
+		return
+	end
+	local a = r.a
+	GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+	local secret = a.hidden and not r.earned
+	GameTooltip:AddLine(secret and "Hidden commendation" or a.name, 1, 1, 1)
+	GameTooltip:AddLine(secret and "Keep harvesting to find out." or a.desc, GOLD[1], GOLD[2], GOLD[3], true)
+	if r.earned then
+		if (r.at or 0) > 0 then
+			GameTooltip:AddLine("Earned " .. dayLabel(r.at) .. (r.where and (", " .. r.where) or ""), MUTED[1], MUTED[2], MUTED[3])
+		else
+			GameTooltip:AddLine("Earned before records began", MUTED[1], MUTED[2], MUTED[3])
+		end
+	elseif r.goal and not secret then
+		GameTooltip:AddLine(("Progress: %d / %d"):format(r.cur or 0, r.goal), MUTED[1], MUTED[2], MUTED[3])
+	end
+	local others, first = ns.Awards.Holders(a.id)
+	if r.first then
+		GameTooltip:AddLine(STAR .. " First in the company", GOLD[1], GOLD[2], GOLD[3])
+	elseif first then
+		GameTooltip:AddLine("First in the company: " .. first, MUTED[1], MUTED[2], MUTED[3])
+	end
+	if #others > 0 then
+		local shown = {}
+		for i = 1, math.min(5, #others) do
+			shown[i] = others[i]
+		end
+		local more = #others > 5 and (" +" .. (#others - 5)) or ""
+		GameTooltip:AddLine((r.earned and "Also earned by " or "Earned by ") .. table.concat(shown, ", ") .. more,
+			MUTED[1], MUTED[2], MUTED[3], true)
+	end
+	GameTooltip:Show()
+end
+
+local function paintBadge(b)
+	local r = b.row
+	local earned = r and r.earned
+	local c = earned and AWARD_RING or AWARD_LOCK
+	local lift = b.hover and 0.25 or 0
+	b.ring:SetVertexColor(math.min(1, c[1] + lift), math.min(1, c[2] + lift), math.min(1, c[3] + lift), 1)
+	local secret = r and r.a.hidden and not earned
+	b.icon:SetTexture(secret and ns.Awards.HIDDEN_ICON or (r and r.a.icon))
+	b.icon:SetDesaturated(not earned)
+	b.icon:SetAlpha(earned and 1 or 0.35)
+	b.star:SetShown(r and r.first or false)
+	b.prog:SetText((r and not earned and r.goal and not secret and not r.a.title) and ("%d / %d"):format(r.cur or 0, r.goal) or "")
+end
+
+local function refreshAwards()
+	setHead("LAB LOG", nil, "Your record with the company.")
+	labSwitch.paint()
+	place(labSwitch, 16)
+	cursor = cursor + 12
+
+	local view, earned, firsts = ns.Awards.View()
+	local p = awardsPanel
+	p.count:SetText(("|cff%s%d|r of %d earned"):format(hex(T.ink), earned, #view))
+	p.firsts:SetText(firsts > 0 and (STAR .. (" %d first%s in the company"):format(firsts, firsts == 1 and "" or "s")) or "")
+	p.bar:SetValue(earned / math.max(1, #view), CW)
+	local slot = { 0, 0, 0 }
+	for _, r in ipairs(view) do
+		local row = r.a.row
+		slot[row] = slot[row] + 1
+		local b = p.badges[row][slot[row]]
+		if b then
+			b.row = r
+			paintBadge(b)
+		end
+	end
+	place(p)
+
+	local latest, nextUp = ns.Awards.Latest(view)
+	footL:SetText(latest and ("Latest: %s  ·  %s"):format(latest.a.name, SG.ago(latest.at)) or
+		(earned > 0 and (earned .. " earned") or "None yet: harvest a gnome"))
+	footR:SetText(nextUp and ("Next: %s %d/%d"):format(nextUp.a.name, nextUp.cur or 0, nextUp.goal) or "")
 end
 
 local function refreshPayroll()
@@ -1634,7 +1842,8 @@ end
 local TAB_LIST = { { "Report", "week" }, { "PvP", "pvp" }, { "Spies", "recall" }, { "Lab Log", "mine" } }
 
 local function paintTab(b)
-	local on = b.key == mode or (b.key == "week" and mode == "all")
+	local on = b.key == mode or (b.key == "week" and mode == "all") or (b.key == "mine" and mode == "awards")
+		or (b.key == "pvp" and mode == "zones")
 	b.label:SetFont(FONT, on and 12 or 11, "")
 	b:SetSize(math.ceil(b.label:GetStringWidth()) + (on and 26 or 20), on and 26 or 22)
 	local face, edge, txt
@@ -1682,7 +1891,7 @@ local function makeTab(label, key)
 	b.label:SetPoint("CENTER", b, "CENTER", 0, 1) -- centred on the visible tab, not the taller shape
 	b.label:SetText(label)
 	b:SetScript("OnClick", function()
-		mode = key == "week" and boardPeriod or key
+		mode = (key == "week" and boardPeriod) or (key == "mine" and labView) or (key == "pvp" and pvpView) or key
 		UI.Refresh()
 	end)
 	b:SetScript("OnEnter", function(self)
@@ -1711,6 +1920,7 @@ local function buildFrame()
 	frame:SetScript("OnDragStop", function(self)
 		self:StopMovingOrSizing()
 		savePosition()
+		snapRanks() -- the window moved by part of a pixel
 	end)
 	frame:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 2 })
 	frame:SetBackdropBorderColor(WOOD_EDGE[1], WOOD_EDGE[2], WOOD_EDGE[3], 1)
@@ -1898,54 +2108,66 @@ local function buildHead()
 	subtitle:SetWidth(CW)
 	subtitle:SetWordWrap(true)
 
-	-- Production Report: "This week · All time", plain text. The active one is gold and
-	-- underlined, the other muted (lighter on hover).
-	periodSwitch = CreateFrame("Frame", nil, paper)
-	periodSwitch.buttons = {}
-	local prev
-	for i, p in ipairs({ { "week", "This week" }, { "all", "All time" } }) do
-		local b = CreateFrame("Button", nil, periodSwitch)
-		b.key = p[1]
-		b.label = ptext(b, 12, nil)
-		b.label:SetPoint("LEFT", 0, 1)
-		b.label:SetText(p[2])
-		b:SetSize(math.ceil(b.label:GetStringWidth()) + 2, 16)
-		b.line = solid(b, "ARTWORK")
-		b.line:SetHeight(1)
-		b.line:SetPoint("BOTTOMLEFT", 0, 0)
-		b.line:SetPoint("BOTTOMRIGHT", -2, 0)
-		if prev then
-			local dot = ptext(periodSwitch, 12, "muted")
-			dot:SetPoint("LEFT", prev, "RIGHT", 6, 1)
-			dot:SetText("·")
-			b:SetPoint("LEFT", dot, "RIGHT", 6, -1)
-		else
-			b:SetPoint("LEFT", 0, 0)
+	-- Page switches ("This week · All time", "Harvests · Commendations"): plain text.
+	-- The active one is gold and underlined, the other muted (lighter on hover).
+	local function makeSwitch(items, onPick)
+		local sw = CreateFrame("Frame", nil, paper)
+		sw.buttons = {}
+		local prev
+		for i, p in ipairs(items) do
+			local b = CreateFrame("Button", nil, sw)
+			b.key = p[1]
+			b.label = ptext(b, 12, nil)
+			b.label:SetPoint("LEFT", 0, 1)
+			b.label:SetText(p[2])
+			b:SetSize(math.ceil(b.label:GetStringWidth()) + 2, 16)
+			b.line = solid(b, "ARTWORK")
+			b.line:SetHeight(1)
+			b.line:SetPoint("BOTTOMLEFT", 0, 0)
+			b.line:SetPoint("BOTTOMRIGHT", -2, 0)
+			if prev then
+				local dot = ptext(sw, 12, "muted")
+				dot:SetPoint("LEFT", prev, "RIGHT", 6, 1)
+				dot:SetText("·")
+				b:SetPoint("LEFT", dot, "RIGHT", 6, -1)
+			else
+				b:SetPoint("LEFT", 0, 0)
+			end
+			b:SetScript("OnClick", function()
+				onPick(p[1])
+				mode = p[1]
+				UI.Refresh()
+			end)
+			b:SetScript("OnEnter", function(self)
+				self.hover = true
+				sw.paint()
+			end)
+			b:SetScript("OnLeave", function(self)
+				self.hover = false
+				sw.paint()
+			end)
+			sw.buttons[i] = b
+			prev = b
 		end
-		b:SetScript("OnClick", function()
-			boardPeriod = p[1]
-			mode = p[1]
-			UI.Refresh()
-		end)
-		b:SetScript("OnEnter", function(self)
-			self.hover = true
-			periodSwitch.paint()
-		end)
-		b:SetScript("OnLeave", function(self)
-			self.hover = false
-			periodSwitch.paint()
-		end)
-		periodSwitch.buttons[i] = b
-		prev = b
-	end
-	function periodSwitch.paint()
-		for _, b in ipairs(periodSwitch.buttons) do
-			local on = b.key == mode
-			ink(b.label, on and "gold" or (b.hover and "ink" or "muted"))
-			tint(b.line, T.gold)
-			b.line:SetShown(on)
+		function sw.paint()
+			for _, b in ipairs(sw.buttons) do
+				local on = b.key == mode
+				ink(b.label, on and "gold" or (b.hover and "ink" or "muted"))
+				tint(b.line, T.gold)
+				b.line:SetShown(on)
+			end
 		end
+		return sw
 	end
+	periodSwitch = makeSwitch({ { "week", "This week" }, { "all", "All time" } }, function(k)
+		boardPeriod = k
+	end)
+	labSwitch = makeSwitch({ { "mine", "Harvests" }, { "awards", "Commendations" } }, function(k)
+		labView = k
+	end)
+	pvpSwitch = makeSwitch({ { "pvp", "Players" }, { "zones", "Zones" } }, function(k)
+		pvpView = k
+	end)
 
 	-- Employee of the Week band.
 	band = CreateFrame("Frame", nil, paper, "BackdropTemplate")
@@ -2045,12 +2267,14 @@ local function buildParts()
 	card.name:SetPoint("TOPLEFT", 66, -23)
 	card.detail = ptext(card, 10, "muted", "LEFT", NUM)
 	card.detail:SetPoint("TOPLEFT", 66, -42)
-	card.reward = ptext(card, 15, "gold", "RIGHT", NUM)
-	card.reward:SetPoint("TOPRIGHT", -10, -20)
+	card.detail:SetWidth(CW - 66 - 12)
+	-- Reward on the label row (right), so the name below has the card's full width.
+	card.reward = ptext(card, 14, "gold", "RIGHT", NUM)
+	card.reward:SetPoint("TOPRIGHT", -10, -7)
 	card.rlabel = ptext(card, 8, "muted", "RIGHT", NUM)
-	card.rlabel:SetPoint("TOPRIGHT", -10, -40)
+	card.rlabel:SetPoint("RIGHT", card.reward, "LEFT", -5, -1)
 	card.x = withdrawButton(card)
-	card.x:SetPoint("TOPRIGHT", -2, -2)
+	card.x:SetPoint("BOTTOMRIGHT", -3, 3)
 	card.rlabel:SetText("REWARD")
 	card:EnableMouse(true)
 	card:SetScript("OnEnter", rows[1]:GetScript("OnEnter"))
@@ -2136,6 +2360,68 @@ local function buildParts()
 	statsNote:SetPoint("BOTTOMLEFT", PAD, 32)
 	statsNote:SetText("Points, titles and salaries still count gnomes only.")
 
+	-- Lab Log, Commendations view: summary line and bar, then three labelled rows of
+	-- five round badges (game icons in a ring; locked ones grey with their progress).
+	local BADGE, ROW_GAP = 40, 58
+	awardsPanel = CreateFrame("Frame", nil, paper)
+	awardsPanel:SetSize(CW, 26 + #ns.Awards.ROWS * (14 + ROW_GAP))
+	awardsPanel.count = ptext(awardsPanel, 12, "muted", "LEFT", NUM)
+	awardsPanel.count:SetPoint("TOPLEFT", 0, 0)
+	awardsPanel.firsts = ptext(awardsPanel, 11, "gold", "RIGHT", NUM)
+	awardsPanel.firsts:SetPoint("TOPRIGHT", 0, -1)
+	awardsPanel.bar = makeBar(awardsPanel, 4)
+	awardsPanel.bar:SetPoint("TOPLEFT", 0, -17)
+	awardsPanel.bar:SetPoint("TOPRIGHT", 0, -17)
+	themed(function()
+		tint(awardsPanel.bar.fill, T.gold)
+	end)
+	awardsPanel.badges = {}
+	local colW = CW / 5
+	for row, label in ipairs(ns.Awards.ROWS) do
+		local y = 26 + (row - 1) * (14 + ROW_GAP)
+		local l = ptext(awardsPanel, 9, "muted", "LEFT", NUM)
+		l:SetPoint("TOPLEFT", 0, -y)
+		l:SetText(label)
+		awardsPanel.badges[row] = {}
+		for i = 1, 5 do
+			local b = CreateFrame("Button", nil, awardsPanel)
+			b:SetSize(BADGE, BADGE)
+			b:SetPoint("TOPLEFT", (i - 1) * colW + (colW - BADGE) / 2, -(y + 14))
+			b.ring = disc(b, BADGE, "ARTWORK", 0)
+			b.ring:SetPoint("CENTER")
+			b.icon = b:CreateTexture(nil, "ARTWORK", nil, 2)
+			b.icon:SetSize(BADGE - 6, BADGE - 6)
+			b.icon:SetPoint("CENTER")
+			b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+			-- Round icons where the client supports masks; square inside the ring otherwise.
+			pcall(function()
+				local m = b:CreateMaskTexture()
+				m:SetTexture(CIRCLE, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+				m:SetAllPoints(b.icon)
+				b.icon:AddMaskTexture(m)
+			end)
+			b.star = b:CreateTexture(nil, "OVERLAY")
+			b.star:SetTexture(STAR_TEX)
+			b.star:SetSize(14, 14)
+			b.star:SetPoint("TOPRIGHT", 4, 4)
+			b.star:Hide()
+			b.prog = ptext(awardsPanel, 9, "muted", "CENTER", NUM)
+			b.prog:SetPoint("TOP", b, "BOTTOM", 0, -2)
+			b:SetScript("OnEnter", function(self)
+				self.hover = true
+				paintBadge(self)
+				awardTooltip(self)
+			end)
+			b:SetScript("OnLeave", function(self)
+				self.hover = false
+				paintBadge(self)
+				GameTooltip:Hide()
+			end)
+			awardsPanel.badges[row][i] = b
+		end
+	end
+	awardsPanel:Hide()
+
 	footL = ptext(paper, 10, "muted", "LEFT", NUM)
 	footL:SetPoint("BOTTOMLEFT", PAD, 12)
 	footR = ptext(paper, 10, "muted", "RIGHT", NUM)
@@ -2201,6 +2487,7 @@ function UI.ApplyLook()
 	end
 	frame:SetBackdropColor(WOOD[1], WOOD[2], WOOD[3], a)
 	paper.bg:SetVertexColor(T.paper[1], T.paper[2], T.paper[3], a)
+	snapRanks() -- a new window size moves everything by parts of a pixel
 	if ns.Gank and ns.Gank.ApplyLook then
 		ns.Gank.ApplyLook()
 	end
@@ -2220,7 +2507,7 @@ function UI.ApplyTheme()
 end
 
 local function hidePage()
-	for _, part in ipairs({ periodSwitch, band, heads, dash, card, strip, careerBox, statsNote, form, settingsPanel, helpPanel, welcome,
+	for _, part in ipairs({ periodSwitch, labSwitch, pvpSwitch, awardsPanel, band, heads, dash, card, strip, careerBox, statsNote, form, settingsPanel, helpPanel, welcome,
 		commandsBtn, empty, headPill, headRight, actionBtn }) do
 		part:Hide()
 	end
@@ -2271,6 +2558,10 @@ function UI.Refresh()
 		refreshRecalls()
 	elseif mode == "mine" then
 		refreshMine()
+	elseif mode == "awards" then
+		refreshAwards()
+	elseif mode == "zones" then
+		refreshZones()
 	elseif mode == "payroll" then
 		refreshPayroll()
 	elseif mode == "welcome" then
@@ -2279,6 +2570,7 @@ function UI.Refresh()
 		refreshBoard()
 	end
 	fitHeight()
+	snapRanks()
 end
 
 -- /gnomes fonts: every built-in font the game accepts, each showing a sample line.
@@ -2339,6 +2631,185 @@ function UI.FontPreview()
 	fontSheet:SetSize(460, y + 30)
 end
 
+---------------------------------------------------------------------------
+-- Demo mode (/gnomes demo): a made-up company for store-page screenshots.
+--
+-- The window shows a full, invented company while it's on. Nothing about it is real,
+-- saved or sent: SG.db points at a throwaway copy, the send queue pauses, and the
+-- weekly guild chat line can't fire. It ends on /gnomes demo, closing the window,
+-- entering combat or logging out, and everything is back exactly as it was.
+---------------------------------------------------------------------------
+
+local realDB
+
+local DEMO_STAFF = {
+	-- name, class, week gnomes, week points, total, honorable, last week points, last week gnomes, Alliance week, Alliance lifetime
+	{ "Grimtusk Bloodfang", "WARRIOR", 19, 23.75, 188, 172, 17.5, 14, 31, 412 },
+	{ "Zul'mara Shadowvein", "ROGUE", 16, 18.5, 142, 131, 31.5, 22, 27, 356 },
+	{ "Velthis Ashenmoor", "WARLOCK", 13, 14.25, 97, 90, 9.0, 8, 22, 240 },
+	{ "Moonhoof Thunderhide", "DRUID", 8, 9.25, 61, 58, 6.5, 6, 12, 150 },
+	{ "Drekka Skullsplitter", "HUNTER", 6, 6.5, 74, 66, 4.0, 4, 33, 301 },
+	{ "Sohkra Stormcaller", "SHAMAN", 5, 5.25, 38, 35, 7.25, 6, 9, 88 },
+	{ "Vexmire Duskwhisper", "MAGE", 4, 4.0, 29, 27, 2.5, 2, 5, 60 },
+	{ "Bonegrin Rotgut", "PRIEST", 2, 2.0, 12, 11, 0, 0, 6, 41 },
+	{ "Ruzgol Ironjaw", "WARRIOR", 1, 1.25, 6, 6, 1.0, 1, 2, 12 },
+}
+-- Me: fourth place, a little behind third, so the "to #3" tag shows.
+local DEMO_ME = { nil, nil, 10, 11.0, 63, 58, 8.0, 7, 14, 97 }
+local DEMO_ZONES = {
+	{ "Stranglethorn Vale", 14, 61 }, { "Hillsbrad Foothills", 11, 47 }, { "Ashenvale", 9, 38 },
+	{ "Tanaris", 7, 25 }, { "Felwood", 5, 19 }, { "Arathi Highlands", 4, 17 },
+	{ "The Barrens", 3, 22 }, { "Duskwood", 2, 9 }, { "Stonetalon Mountains", 1, 6 },
+}
+local DEMO_GNOMES = { "Fizzwick Cogsprocket", "Tinkerbolt Fuzzlebrass", "Nibsy Tinkertop", "Bixby Thistlecog",
+	"Wizzle Sparkgear", "Pockets Gearloose", "Dabble Copperspring", "Twitch Boltbuckle" }
+
+local function demoEntry(row, cur, now, cm, cf)
+	local q = function(points) return math.floor(points * 4 + 0.5) end
+	return {
+		total = row[5], week = row[3], weekId = cur, assists = math.floor(row[5] / 4), wa = math.floor(row[3] / 3),
+		prevWeek = row[8], prevWeekId = cur - 7, lastKill = now - 900, u = now, seen = now - 300,
+		class = row[2], lastVictim = DEMO_GNOMES[(row[3] % #DEMO_GNOMES) + 1], wp = q(row[4]), pp = q(row[7]),
+		ak = row[10], aw = row[9], hk = row[6], hw = math.max(0, row[3] - 1), ph = row[8], cm = cm or 0, cf = cf or 0,
+	}
+end
+
+local function bits(ids)
+	local mask = 0
+	for _, id in ipairs(ids) do
+		mask = mask + 2 ^ (id - 1)
+	end
+	return mask
+end
+
+local function buildDemoDB()
+	local now, cur = SG.now(), SG.weekId()
+	local db = {}
+	for k, v in pairs(realDB) do
+		db[k] = type(v) == "table" and {} or v
+	end
+	db.settings = realDB.settings -- the same table: window size and position stay as they are
+	db.counted, db.victims = {}, {}
+
+	-- Staff. Commendations: a believable spread, a few firsts.
+	local awards = { { 1, 2, 3, 4, 6, 9, 11 }, { 1, 2, 3, 4, 6, 8, 11, 12 }, { 1, 2, 3, 6, 10 }, { 1, 2, 3 },
+		{ 1, 2, 3, 13 }, { 1, 2 }, { 1, 2 }, { 1, 2 }, { 1 } }
+	local firsts = { { 1, 3, 4 }, { 2, 8, 12 }, { 6, 10 }, {}, { 13 }, {}, {}, {}, {} }
+	for i, row in ipairs(DEMO_STAFF) do
+		db.players[row[1]] = demoEntry(row, cur, now, bits(awards[i]), bits(firsts[i]))
+	end
+	local meRow = { SG.myName, (realDB.players[SG.myName] or {}).class or "PRIEST" }
+	for i = 3, #DEMO_ME do
+		meRow[i] = DEMO_ME[i]
+	end
+	local myAwards = { 1, 2, 3, 6, 9, 14 }
+	db.players[SG.myName] = demoEntry(meRow, cur, now, bits(myAwards), 0)
+
+	-- My commendations, with dates and places.
+	local at, where = {}, {}
+	for i, id in ipairs(myAwards) do
+		at[id] = now - (#myAwards - i + 1) * 86400 * 2
+		where[id] = DEMO_ZONES[(i % #DEMO_ZONES) + 1][1]
+	end
+	db.awards[SG.myName] = { at = at, where = where, zones = {} }
+
+	-- My Lab Log.
+	local recent = {}
+	local pts = { 5, 4, 5, 4, 2, 5, 4, 1 }
+	for i = 1, 8 do
+		local zone = DEMO_ZONES[((i - 1) % 5) + 1][1]
+		recent[i] = { t = now - i * 5400, name = DEMO_GNOMES[i], realm = "", zone = zone, pts = pts[i],
+			lvl = 60 - (i % 4) * 2, myLvl = 60, assist = (i == 5) or nil }
+	end
+	db.recent[SG.myName] = recent
+	for i, name in ipairs(DEMO_GNOMES) do
+		db.victims[name:lower()] = { name = name, n = (i % 4) + 1, by = { [SG.myName] = 1 } }
+	end
+
+	-- Hunting grounds: this month's kill records and all-time tallies.
+	local n = 0
+	for zi, z in ipairs(DEMO_ZONES) do
+		db.zones[z[1]] = { n = z[3], last = now - zi * 3600, lastBy = DEMO_STAFF[(zi % #DEMO_STAFF) + 1][1] }
+		for j = 1, z[2] do
+			n = n + 1
+			local id = "demo" .. n
+			db.kills[id] = { id = id, killer = DEMO_STAFF[(j % #DEMO_STAFF) + 1][1], t = now - (j * 7 + zi) * 3600,
+				victim = DEMO_GNOMES[(j % #DEMO_GNOMES) + 1], vrealm = "", zone = z[1] }
+		end
+	end
+	db.zonesSince = now - 21 * 86400
+
+	-- Corporate spies: two at large, one eliminated this week, one expired.
+	local function spy(id, poster, target, reward, ago, left, status)
+		db.bounties[id] = { id = id, poster = poster, target = target, reward = reward,
+			created = now - ago, expires = now + left, status = status or "open", u = now - ago }
+	end
+	spy("demo-b1", DEMO_STAFF[2][1], "Sprocketta Gearsworth", "50g", 3600, 6 * 86400)
+	spy("demo-b2", DEMO_STAFF[1][1], "Gearwhistle Spannerby", "25g", 5 * 86400, 2 * 86400)
+	spy("demo-b3", DEMO_STAFF[3][1], "Fizzlebang Copperpot", "30g", 2 * 86400, 5 * 86400)
+	db.claims["demo-b3"] = { id = "demo-b3", claimer = DEMO_STAFF[1][1], t = now - 7200, guid = "",
+		victim = "Fizzlebang Copperpot", zone = "Hillsbrad Foothills" }
+	spy("demo-b4", DEMO_STAFF[4][1], "Nuttlebee Fizzlenob", "15g", 7 * 86400 + 3 * 3600, -3 * 3600)
+	return db
+end
+
+local demoWatch, demoDim
+-- Demo mode dims the game world behind the interface, so screenshots of the window and
+-- the popups read cleanly whatever the scenery (the world draws under every UI frame).
+local function setDim(shown)
+	if shown and not demoDim then
+		demoDim = CreateFrame("Frame", nil, UIParent)
+		demoDim:SetAllPoints(UIParent)
+		demoDim:SetFrameStrata("BACKGROUND")
+		demoDim:SetFrameLevel(0)
+		local t = demoDim:CreateTexture(nil, "BACKGROUND")
+		t:SetAllPoints()
+		t:SetColorTexture(0.02, 0.02, 0.03, 0.9)
+	end
+	if demoDim then
+		demoDim:SetShown(shown)
+	end
+end
+
+function UI.Demo(on)
+	if on == nil then
+		on = realDB == nil
+	end
+	if on and not realDB then
+		if InCombatLockdown() then
+			SG.print("Demo mode can't start in combat.")
+			return
+		end
+		realDB = SG.db
+		SG.db = buildDemoDB()
+		SG.demo = true
+		if not demoWatch then
+			demoWatch = CreateFrame("Frame")
+			demoWatch:RegisterEvent("PLAYER_REGEN_DISABLED")
+			demoWatch:RegisterEvent("PLAYER_LOGOUT")
+			demoWatch:SetScript("OnEvent", function()
+				UI.Demo(false)
+			end)
+			frame:HookScript("OnHide", function()
+				UI.Demo(false)
+			end)
+		end
+		mode = "week"
+		setDim(true)
+		frame:Show()
+		UI.Refresh()
+		SG.print("Demo mode: a made-up company for screenshots. Nothing is saved or sent. "
+			.. "It ends with /gnomes demo, closing the window or entering combat.")
+	elseif not on and realDB then
+		SG.db = realDB
+		realDB = nil
+		SG.demo = nil
+		setDim(false)
+		UI.Refresh()
+		SG.print("Demo mode off: your real numbers are back.")
+	end
+end
+
 function UI.Toggle()
 	if not frame then
 		return
@@ -2359,6 +2830,9 @@ function UI.ShowView(view, show)
 		mode = view
 	else
 		mode = lastMode or "week"
+	end
+	if mode == "mine" or mode == "awards" then
+		labView = mode
 	end
 	frame:Show()
 	UI.Refresh()
@@ -2584,6 +3058,10 @@ local function onUnitTooltip(tt, data)
 	end
 	if member then
 		tt:AddLine(SG.jobTitle(full, SG.honorCount(e)) .. " at Smoking Gnomes Inc.", ACCENT[1], ACCENT[2], ACCENT[3])
+		local awards = ns.Awards.TooltipLine(e)
+		if awards then
+			tt:AddLine(awards, GOLD[1], GOLD[2], GOLD[3])
+		end
 		if full == SG.lastWeekWinner() then
 			tt:AddLine(STAR .. " Employee of the Week", GOLD[1], GOLD[2], GOLD[3])
 		end

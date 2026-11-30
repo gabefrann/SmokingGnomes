@@ -146,6 +146,15 @@ local function pump()
 	if not item then
 		return
 	end
+	-- Demo mode (screenshots): hold everything until it ends, then send from the real data.
+	if SG.demo then
+		pumping = true
+		C_Timer.After(RETRY, function()
+			pumping = false
+			pump()
+		end)
+		return
+	end
 	local msg
 	if item.force or item.kind == "hello" or not recentlyHeard(item.kind, item.key) then
 		msg = messageFor(item)
@@ -326,6 +335,10 @@ local function plausible(old, new)
 	if new.weekId > SG.weekId() + 7 or new.u > SG.now() + 600 then
 		return false
 	end
+	-- Commendations: firsts must be earned, and 100 gnomes needs 100 gnomes.
+	if not ns.Awards.Plausible(new) then
+		return false
+	end
 	if old then
 		local elapsed = math.max(0, new.u - (old.u or 0))
 		local allowed = math.min(MAX_STEP, BURST + math.floor(elapsed / KILL_SECONDS))
@@ -380,8 +393,8 @@ local function ingest(name, raw, sig, firsthand)
 	if old and new.u <= (old.u or 0) then
 		return -- same or older news
 	end
-	if old and (new.total < (old.total or 0) or new.assists < (old.assists or 0)) then
-		return -- numbers never go down; keep the higher copy
+	if old and (new.total < (old.total or 0) or new.assists < (old.assists or 0) or ns.Awards.Lost(old, new)) then
+		return -- numbers and commendations never go down; keep the higher copy
 	end
 	if not plausible(old, new) then
 		flag(name)
@@ -415,16 +428,15 @@ local function noteVersion(v)
 end
 
 ---------------------------------------------------------------------------
--- Who has the addon (dev builds only). Every guildmate whose addon sends anything is
--- noted, with the release they run when the message says it (H and V do). /gnomes who
--- asks everyone online to answer; every copy answers, but only a dev build asks or keeps
--- the list. Releases before 0.18 don't answer, but still appear when they log in.
+-- Who has the addon. Every guildmate whose addon sends anything is noted, with the
+-- release they run when the message says it (H and V do). Every copy keeps this small
+-- list, so an officer who is promoted later already has it. /gnomes who (guild master,
+-- officers and dev builds) asks everyone online to answer, then lists who has the addon
+-- and which guildmates don't yet. Releases before 0.18 don't answer, but still appear
+-- when they log in.
 ---------------------------------------------------------------------------
 
 local function noteInstall(name, release)
-	if SG.RELEASE ~= "dev" then
-		return
-	end
 	SG.db.installs = SG.db.installs or {}
 	local rec = SG.db.installs[name] or {}
 	rec.t = SG.now()
@@ -435,13 +447,18 @@ local function noteInstall(name, release)
 end
 
 local WHO_WAIT = 6
-local whoPending = false
+local WHO_COOLDOWN = 30 -- seconds between asks, so the guild channel isn't flooded
+local whoPending, whoLast = false, 0
 
 function Sync.Who()
 	if whoPending then
 		return
 	end
-	whoPending = true
+	if SG.now() - whoLast < WHO_COOLDOWN then
+		SG.print(("You just asked. Try again in %d seconds."):format(WHO_COOLDOWN - (SG.now() - whoLast)))
+		return
+	end
+	whoPending, whoLast = true, SG.now()
 	local asked = SG.now()
 	Sync.Enqueue("query", nil, true, true)
 	SG.print("Asking the guild who has the addon...")
@@ -471,6 +488,36 @@ function Sync.Who()
 			for _, row in ipairs(earlier) do
 				print(("    %s  %s, %s"):format(SG.shortName(row.name), row.r, SG.ago(row.t)))
 			end
+		end
+
+		-- Guildmates from the roster we've never heard from: online ones by name (they
+		-- can install it now), offline ones as a count.
+		if SG.roster then
+			local quiet, offline = {}, 0
+			for name in pairs(SG.roster) do
+				local heard = name == SG.myName or (SG.db.installs or {})[name]
+				if not heard then
+					for known in pairs(SG.db.installs or {}) do
+						if SG.sameName(known, name) then
+							heard = true
+							break
+						end
+					end
+				end
+				if not heard then
+					if SG.rosterOnline and SG.rosterOnline[name] then
+						quiet[#quiet + 1] = SG.shortName(name)
+					else
+						offline = offline + 1
+					end
+				end
+			end
+			table.sort(quiet)
+			print(("  Online, no addon: %d"):format(#quiet))
+			for _, name in ipairs(quiet) do
+				print("    " .. name)
+			end
+			print(("  Offline, never heard from: %d"):format(offline))
 		end
 	end)
 end

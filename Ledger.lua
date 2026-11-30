@@ -4,8 +4,12 @@
 -- other records. Each client keeps a running tally per victim, so hovering an Alliance
 -- gnome shows how often the company has smoked them ("Smoked by the company: 3x").
 --
--- Record: id | killer | t | victim | victimRealm | zone
--- Records are kept 30 days for relaying; the per-victim tallies are kept for good.
+-- Record: id | killer | t | victim | victimRealm | zone | map | x | y
+-- map is the uiMapID the killer stood on, x and y their position on it (0-1, three
+-- decimals); all three are empty when the game won't say (instances, or values hidden
+-- in combat). Records from before 0.22 have only the first six fields and still load;
+-- clients older than 0.22 drop the nine-field ones until they update.
+-- Records are kept 30 days for relaying; the per-victim and per-zone tallies for good.
 
 local _, ns = ...
 local SG = ns.SG
@@ -18,7 +22,8 @@ local RELAY_DEFAULT = 7 * 86400  -- how far back to relay to someone whose last 
 local RELAY_SLACK = 3600         -- relay a little before their last login, to cover gaps
 local FRESH = 120                -- a guildmate's kill this recent can show a popup
 
-local FIELDS = { "id", "killer", "t", "victim", "vrealm", "zone" }
+local FIELDS = { "id", "killer", "t", "victim", "vrealm", "zone", "map", "x", "y" }
+local OLD_FIELD_COUNT = 6 -- before 0.22: no map or position
 
 -- Running-joke labels by how often the company has smoked the same gnome.
 local REGULARS = {
@@ -55,7 +60,7 @@ local function decode(raw, sig)
 		return nil
 	end
 	local p = { strsplit("|", raw) }
-	if #p ~= #FIELDS then
+	if #p ~= #FIELDS and #p ~= OLD_FIELD_COUNT then
 		return nil
 	end
 	local k = { raw = raw, sig = sig }
@@ -63,6 +68,10 @@ local function decode(raw, sig)
 		k[f] = p[i]
 	end
 	k.t = tonumber(k.t)
+	k.map, k.x, k.y = tonumber(k.map), tonumber(k.x), tonumber(k.y)
+	if not (k.map and k.x and k.y and k.x >= 0 and k.x <= 1 and k.y >= 0 and k.y <= 1) then
+		k.map, k.x, k.y = nil, nil, nil
+	end
 	if not k.t or k.t > SG.now() + 600 or k.victim == "" or k.killer == "" then
 		return nil
 	end
@@ -74,7 +83,25 @@ local function decode(raw, sig)
 	return k
 end
 
+-- Per zone: company gnome kills, kept for good (the PvP tab's hunting grounds).
+local function tallyZone(k)
+	if not k.zone or k.zone == "" then
+		return
+	end
+	local z = SG.db.zones[k.zone]
+	if not z then
+		z = { n = 0 }
+		SG.db.zones[k.zone] = z
+	end
+	z.n = z.n + 1
+	if k.t > (z.last or 0) then
+		z.last, z.lastBy = k.t, k.killer
+	end
+	z.map = k.map or z.map
+end
+
 local function tally(k)
+	tallyZone(k)
 	local key = Ledger.Key(k.victim, k.vrealm)
 	local v = SG.db.victims[key]
 	if not v then
@@ -108,6 +135,53 @@ end
 -- Public
 ---------------------------------------------------------------------------
 
+-- Where I'm standing: uiMapID and x, y (0-1), or nil when the game won't say.
+function Ledger.Position()
+	if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then
+		return nil
+	end
+	local okM, map = pcall(C_Map.GetBestMapForUnit, "player")
+	map = okM and SG.num(map) or nil
+	if not map then
+		return nil
+	end
+	local okP, pos = pcall(C_Map.GetPlayerMapPosition, map, "player")
+	if not okP or not pos or SG.secret(pos) then
+		return nil
+	end
+	local okXY, x, y = pcall(pos.GetXY, pos)
+	x, y = okXY and SG.num(x) or nil, okXY and SG.num(y) or nil
+	if not x or not y or (x == 0 and y == 0) then
+		return nil
+	end
+	return map, x, y
+end
+
+-- Zones by company gnome kills: { zone, n, month } sorted by this month's kills, then
+-- all-time. "Month" = the 30 days of kill records every client keeps.
+function Ledger.Zones()
+	local month = {}
+	local now = SG.now()
+	for _, k in pairs(SG.db.kills) do
+		if k.zone and k.zone ~= "" and now - k.t <= KEEP then
+			month[k.zone] = (month[k.zone] or 0) + 1
+		end
+	end
+	local list = {}
+	for zone, z in pairs(SG.db.zones) do
+		list[#list + 1] = { zone = zone, n = z.n, month = month[zone] or 0, last = z.last, lastBy = z.lastBy }
+	end
+	table.sort(list, function(a, b)
+		if a.month ~= b.month then
+			return a.month > b.month
+		elseif a.n ~= b.n then
+			return a.n > b.n
+		end
+		return a.zone < b.zone
+	end)
+	return list
+end
+
 -- Called for each of my own gnome kills (not assists, not tests).
 function Ledger.Record(victim, realm, zone)
 	if not victim then
@@ -115,6 +189,10 @@ function Ledger.Record(victim, realm, zone)
 	end
 	local t = SG.now()
 	local k = { killer = SG.myName, t = t, victim = victim, vrealm = realm or "", zone = zone or "" }
+	local map, x, y = Ledger.Position()
+	if map then
+		k.map, k.x, k.y = map, ("%.3f"):format(x), ("%.3f"):format(y)
+	end
 	local prefix = t .. "." .. SG.sign("id", SG.myName):sub(1, 6) .. "."
 	local seq = 1
 	while SG.db.kills[prefix .. seq] do
@@ -204,6 +282,7 @@ function Ledger.Load()
 	SG.db.kills = SG.db.kills or {}
 	SG.db.victims = SG.db.victims or {}
 	SG.db.counted = SG.db.counted or {} -- id -> time, so a record is never counted twice
+	SG.db.zones = SG.db.zones or {}      -- zone -> { n, last, lastBy, map }, kept for good
 	-- Tallies saved before 0.14 are keyed by first name ("little"); re-key them by full name.
 	local myFirst = SG.myFirstName()
 	for key, v in pairs(SG.db.victims) do
@@ -250,5 +329,12 @@ function Ledger.Load()
 		if now - t > KEEP + 86400 then
 			SG.db.counted[id] = nil
 		end
+	end
+	-- 0.22 started counting kills per zone: start from the records still kept.
+	if not SG.db.zonesSince then
+		for _, k in pairs(SG.db.kills) do
+			tallyZone(k)
+		end
+		SG.db.zonesSince = now
 	end
 end

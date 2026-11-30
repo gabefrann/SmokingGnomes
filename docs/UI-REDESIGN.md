@@ -1,6 +1,6 @@
 # UI redesign: "memo in a game frame"
 
-Status: **in progress on branch `ui/memo-redesign`.** This file is the handoff: it records every decision so the work can continue on another device or in another session. The visual reference is the design canvas "Smoking Gnomes UI Looks" (claude.ai artifact, private to the owner; the dark-mode row and the "Tabs C" board are the approved designs).
+Status: **shipped in 0.21** and refined since. This file records the design decisions behind the window.
 
 ## What changes, in one paragraph
 The main window becomes a game-style frame (dark wood, gold trim) with the guild crest in a round portrait slot over the top-left corner, and a "page" inside it in one of two themes: **dark** (default) or **light paper**. Tabs hang **below** the window like the character sheet's. Every page lines up on one 16 px margin. Popups stay **exactly as they are today**. The gank panel gets the same frame and a SPY tag.

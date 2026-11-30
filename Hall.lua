@@ -206,6 +206,9 @@ end
 
 -- Officers' addons name last week's winner once it has had time to sync.
 function Hall.Check()
+	if SG.demo then
+		return -- demo mode shows a made-up company; never announce from it
+	end
 	local week = SG.weekId() - 7
 	if week < START_WEEK or db()[week] or SG.IsOfficer(SG.myName) ~= true then
 		return

@@ -341,12 +341,15 @@ local SALT = "SmokingGnomes|v2|gnomes-first|lok'tar"
 -- hk / hw / ph: honorable gnomes (not grey to the killer), lifetime, this week and last
 -- week. They decide job titles and salaries (added in 0.20; older entries have up to
 -- 15 fields and count all their gnomes as honorable, since their levels aren't known).
-local FIELDS = { "total", "week", "weekId", "assists", "wa", "prevWeek", "prevWeekId", "lastKill", "u", "class", "lastVictim", "wp", "pp", "ak", "aw", "hk", "hw", "ph" }
+-- cm / cf: commendations earned, and those earned first in the company, one bit each
+-- (added in 0.22; older entries have none). See Awards.lua.
+local FIELDS = { "total", "week", "weekId", "assists", "wa", "prevWeek", "prevWeekId", "lastKill", "u", "class", "lastVictim", "wp", "pp", "ak", "aw", "hk", "hw", "ph", "cm", "cf" }
 local TEXT_FIELDS = { class = true, lastVictim = true } -- everything else is a whole number
 local OLD_FIELD_COUNT = 11
 local PVP_FIELD_COUNT = 15
+local HONOR_FIELD_COUNT = 18
 SG.FIELD_COUNT = #FIELDS
-SG.FIELD_COUNTS = { [11] = true, [13] = true, [15] = true, [#FIELDS] = true } -- formats still accepted
+SG.FIELD_COUNTS = { [11] = true, [13] = true, [15] = true, [18] = true, [#FIELDS] = true } -- formats still accepted
 
 local function hash(s)
 	local h1, h2 = 5381, 52711
@@ -404,10 +407,12 @@ function SG.decode(name, raw, sig)
 		-- From a version before Alliance kills: its gnomes are the only ones known.
 		e.ak, e.aw = e.total, e.week
 	end
-	if #parts < #FIELDS then
+	if #parts < HONOR_FIELD_COUNT then
 		-- From a version before honorable kills: every gnome counts as honorable.
 		e.hk, e.hw, e.ph = e.total, e.week, e.prevWeek or 0
 	end
+	-- From a version before commendations: none earned.
+	e.cm, e.cf = e.cm or 0, e.cf or 0
 	return e
 end
 
@@ -484,6 +489,11 @@ function SG.adoptOwn(remote)
 		SG.freshStart = false
 	elseif e and (remote.u or 0) <= (e.u or 0) then
 		return false
+	end
+	if e then
+		-- Commendations never go away: keep every one either copy has.
+		remote.cm = ns.Awards.Union(remote.cm, e.cm)
+		remote.cf = ns.Awards.Union(remote.cf, e.cf)
 	end
 	remote.seen = SG.now()
 	SG.db.players[SG.myName] = remote
@@ -636,6 +646,9 @@ function SG.recordKill(info)
 		ns.Ledger.Record(info.victim, info.realm, info.zone)
 	end
 	ns.UI.Toast(e, info)
+	if not info.test and not info.assist then
+		ns.Awards.Check(info) -- after the kill popup
+	end
 	ns.UI.Refresh()
 	if not info.test then
 		ns.Sync.Queue()
@@ -649,6 +662,7 @@ function SG.recordPvpKill()
 	e.aw = (e.aw or 0) + 1
 	e.u = SG.now()
 	SG.seal(e)
+	ns.Awards.Check()
 	ns.UI.Refresh()
 	ns.Sync.Queue()
 end
@@ -1136,19 +1150,21 @@ local function scanRoster()
 	if not n or n == 0 then
 		return
 	end
-	local roster = {}
+	local roster, online = {}, {}
 	for i = 1, n do
-		local ok2, name, _, rankIndex = call(GetGuildRosterInfo, i)
+		local ok2, name, _, rankIndex, _, _, _, _, _, isOnline = call(GetGuildRosterInfo, i)
 		local full = ok2 and SG.fullName(name)
 		rankIndex = ok2 and num(rankIndex)
 		if full and rankIndex then
 			roster[full] = rankIndex
+			online[full] = isOnline and true or nil
 			if rankIndex == 0 then
 				SG.guildMaster = full
 			end
 		end
 	end
 	SG.roster = roster
+	SG.rosterOnline = online
 	ns.Bounty.OnRoster()
 end
 
@@ -1208,6 +1224,7 @@ local HELP = {
 	"/gnomes prize <gold>  officers: the weekly Employee of the Week bonus (0 for none)",
 	"/gnomes paid  officers: mark the latest bonus as paid (thanks them in guild chat)",
 	"/gnomes ranks  every job title, the gnomes it takes and its weekly salary",
+	"/gnomes commendations  your commendations and how close you are to the next ones",
 	"/gnomes welcome  the short how-it-works page again",
 	"/gnomes payroll  last week's salaries: who earned what (open to everyone)",
 	"/gnomes payroll paid  officers: mark last week's payroll as paid (employees get a popup)",
@@ -1215,6 +1232,7 @@ local HELP = {
 	"/gnomes spies  list suspected corporate spies",
 	"/gnomes spy <name> [reward]  officers: report a corporate spy (or target the player)",
 	"/gnomes spy cancel <name>  officers: withdraw your report",
+	"/gnomes who  officers: who in the guild has the addon (and which version), and who doesn't yet",
 	"/gnomes toast  turn the kill popup on or off",
 	"/gnomes minimap  hide or show the minimap button",
 	"/gnomes gank  gank mode: call out gnomes you see and list them; click a name to target it",
@@ -1229,6 +1247,7 @@ local HELP = {
 	"/gnomes test  show a fake kill (doesn't change your numbers)",
 	"/gnomes test promo  show a fake promotion",
 	"/gnomes test gank  show a fake spotted gnome",
+	"/gnomes test commendation  show a fake commendation popup",
 	"/gnomes check  self-test the anti-tamper signing",
 }
 
@@ -1337,9 +1356,16 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 	elseif cmd == "paid" then
 		local ok, text = ns.Hall.MarkPaid()
 		SG.print(text)
-	elseif cmd == "who" and SG.RELEASE == "dev" then
-		-- Dev builds only: released copies just answer the question (see Sync.lua).
-		ns.Sync.Who()
+	elseif cmd == "who" then
+		-- Guild master, officers and dev builds: who has the addon, and who doesn't yet.
+		local officer = SG.IsOfficer(SG.myName)
+		if SG.RELEASE == "dev" or officer then
+			ns.Sync.Who()
+		elseif officer == nil then
+			SG.print("The guild roster hasn't loaded yet. Try again in a moment.")
+		else
+			SG.print("Only the guild master and officers can use /gnomes who.")
+		end
 	elseif cmd == "sync" then
 		ns.Sync.Hello()
 		SG.print("Asked the guild for numbers.")
@@ -1406,6 +1432,10 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 			or ("Check FAILED (roundtrip=%s edited=%s othername=%s own=%s recalls=%s)"):format(tostring(roundTrip ~= nil), tostring(edited ~= nil), tostring(otherName ~= nil), tostring(ownOk), tostring(recallsOk)))
 		local officer = SG.IsOfficer(SG.myName)
 		SG.print("Corporate spies: you " .. (officer and "can" or officer == false and "can't" or "may (roster still loading)") .. " report them.")
+	elseif cmd == "commendations" or cmd == "awards" then
+		ns.UI.ShowView("awards", true)
+	elseif cmd == "test" and (msg or ""):lower():find("commend", 1, true) then
+		ns.Awards.TestPopup()
 	elseif cmd == "test" and (msg or ""):lower():find("gank", 1, true) then
 		if not SG.db.settings.gank then
 			SG.print("Turn gank mode on first (/gnomes gank) to see the panel.")
@@ -1429,6 +1459,8 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		ns.UI.FontPreview()
 	elseif cmd == "welcome" then
 		ns.UI.ShowView("welcome", true)
+	elseif cmd == "demo" then
+		ns.UI.Demo()
 	elseif cmd == "ranks" or cmd == "titles" or cmd == "ladder" then
 		local lines, honor, mine = SG.ladderLines()
 		SG.print(("Job titles by lifetime honorable gnomes (you: %d, %s):"):format(honor, mine))
@@ -1455,9 +1487,6 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		end
 		for _, line in ipairs(HELP) do
 			print(line)
-		end
-		if SG.RELEASE == "dev" then
-			print("/gnomes who  (dev build) who in the guild has the addon, and which version")
 		end
 		ns.UI.ShowHelp(true)
 	end
@@ -1525,9 +1554,14 @@ f:SetScript("OnEvent", function(_, event, ...)
 		ns.Gank.Init()
 		ns.Sync.Start()
 		ns.Hall.Start()
+		-- Commendations: the first pass awards what saved data already proves, quietly.
+		-- After that, the ticker picks up ones that arrive by sync (Employee of the Week,
+		-- spy bounties, numbers restored from the guild).
+		C_Timer.After(8, ns.Awards.Check)
 		C_Timer.NewTicker(30, function()
 			SG.db.lastOnline = SG.now()
 			resolvePending()
+			ns.Awards.Check()
 			ns.UI.Refresh()
 		end)
 	elseif event == "PARTY_KILL" then
