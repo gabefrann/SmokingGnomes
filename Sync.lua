@@ -7,6 +7,7 @@
 --   R|version|Name-Realm|<11 fields>|signature  one player's numbers
 --   B|version|<8 fields>|signature              a Recall Notice (bounty), see Bounty.lua
 --   C|version|<6 fields>|signature              a claim on a Recall Notice
+--   D|version|id|by|t|signature                 a claimed reward marked paid (from 0.23.1)
 --   W|version|<9 fields>|signature              a Hall of Fame week, see Hall.lua
 --   P|version|<6 fields>|signature              a week's payroll marked paid, see Payroll.lua
 --   S|version|name|class|level|map              a gnome spotted in gank mode (not signed:
@@ -68,6 +69,8 @@ local function messageFor(item)
 		return ns.Bounty.Message(item.key)
 	elseif item.kind == "claim" then
 		return ns.Bounty.ClaimMessage(item.key)
+	elseif item.kind == "paid" then
+		return ns.Bounty.PaidMessage(item.key)
 	elseif item.kind == "kill" then
 		return ns.Ledger.Message(item.key)
 	elseif item.kind == "spot" then
@@ -615,13 +618,15 @@ function Sync.OnMessage(prefix, text, channel, sender)
 		-- E|version|name|class|race|sex|zone|seenAt|seenBy: a reported spy's look and last sighting
 		Sync.MarkHeard("face", p[3], tonumber(p[8]) or 1)
 		ns.Bounty.ReceiveFace(p[3], p[4], p[5], p[6], p[7], p[8], p[9])
-	elseif kind == "B" or kind == "C" then
+	elseif kind == "B" or kind == "C" or kind == "D" then
 		-- fields sit between the version and the signature
 		local raw = table.concat(p, "|", 3, #p - 1)
 		if kind == "B" then
 			ns.Bounty.Receive(raw, p[#p], sender)
-		else
+		elseif kind == "C" then
 			ns.Bounty.ReceiveClaim(raw, p[#p], sender)
+		else
+			ns.Bounty.ReceivePaid(raw, p[#p])
 		end
 	end
 end

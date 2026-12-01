@@ -426,7 +426,7 @@ local function bottomSpace()
 	elseif mode == "awards" or mode == "zones" then
 		return 28
 	elseif mode == "recall" then
-		return form:IsShown() and 72 or 28
+		return form:IsShown() and 98 or 28
 	elseif mode == "settings" then
 		return 30
 	elseif mode == "help" or mode == "welcome" then
@@ -508,6 +508,7 @@ end
 -- "Gnome Rogue", from what we know of a spy's look, or nil.
 local function lookText(name)
 	local class, race = ns.Bounty.Face(name)
+	race = race or (ns.Ledger.Victim(name) and "Gnome") -- the company has harvested them
 	class = class or (ns.Gank and ns.Gank.Seen and ns.Gank.Seen(name))
 	local raceName = race and (race == "Scourge" and "Undead" or race:gsub("(%l)(%u)", "%1 %2"))
 	local className = class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class]
@@ -529,10 +530,15 @@ local function seenText(name)
 	return short, ("Last seen%s%s, %s."):format(zone and (" in " .. zone) or "", who, SG.ago(t))
 end
 
--- Spies: their race icon if anyone in the guild has seen them, else their class icon,
--- else the plain portrait.
+-- Spies: their race icon if anyone in the guild has seen them up close; the gnome icon if
+-- the company has already harvested them (every harvest is a gnome, but the kill record
+-- doesn't say male or female, so it shows the male one until someone sees them); else
+-- their class icon; else the plain portrait.
 local function setPortrait(tex, name)
 	local class, race, sex = ns.Bounty.Face(name)
+	if not race and ns.Ledger.Victim(name) then
+		race = "Gnome"
+	end
 	if race and setRaceIcon(tex, race, sex) then
 		return
 	end
@@ -593,7 +599,7 @@ function withdrawButton(parent)
 end
 
 local function rewardValue(s)
-	return tonumber(tostring(s or ""):match("(%d+)")) or 0
+	return SG.parseMoney(s) or 0 -- copper; anything that isn't an amount counts as nothing
 end
 
 ---------------------------------------------------------------------------
@@ -711,6 +717,8 @@ local function makeRow()
 			local target = self.cancelTarget
 			local ok, err = ns.Bounty.Cancel(target)
 			SG.print(ok and ("Spy report on " .. target .. " withdrawn.") or tostring(err))
+		elseif button == "LeftButton" and self.payId then
+			UI.ConfirmSpyPaid(self.payId)
 		end
 	end)
 	return r
@@ -720,7 +728,7 @@ end
 local function setupRow(r, s, h)
 	r:SetHeight(h)
 	r:SetAlpha(1)
-	r.me, r.tip, r.tipColor, r.cancelTarget = false, nil, nil, nil
+	r.me, r.tip, r.tipColor, r.cancelTarget, r.payId = false, nil, nil, nil, nil
 	r.line:Show()
 	r.dashes:Hide()
 	for _, part in ipairs({ r.ringO, r.ringI, r.pRing, r.portrait, r.dot, r.star, r.pill, r.x }) do
@@ -1261,8 +1269,8 @@ local function refreshRecalls()
 		fitText(card.name, b.target, CW - 66 - 12)
 		local seen, seenTip = seenText(b.target)
 		card.detail:SetText(("%s  ·  %s left"):format(seen or ("By " .. firstName(b.poster)), SG.duration(b.expires - now)))
-		fitText(card.reward, b.reward, 90)
-		card.tip = { b.target, "Reward: " .. b.reward, ("Posted by %s, %s"):format(SG.shortName(b.poster), SG.ago(b.created)),
+		fitText(card.reward, SG.rewardText(b.reward, 14), 90)
+		card.tip = { b.target, "Reward: " .. SG.rewardText(b.reward), ("Posted by %s, %s"):format(SG.shortName(b.poster), SG.ago(b.created)),
 			"Kill them in the open world to claim it." }
 		if seenTip then
 			table.insert(card.tip, 2, seenTip)
@@ -1296,9 +1304,9 @@ local function refreshRecalls()
 				setupRow(r, { portrait = true, two = true, pill = 64, c1W = 34, x = mine }, CASE_H)
 				setPortrait(r.portrait, b.target)
 				setName(r, b.target, ns.Gank and ns.Gank.Seen and ns.Gank.Seen(b.target))
-				fitText(r.c1, b.reward, 40)
+				fitText(r.c1, SG.rewardText(b.reward, 11), 40)
 				r.tipColor = GOLD
-				r.tip = { b.target, "Reward: " .. b.reward, ("Posted by %s, %s"):format(SG.shortName(b.poster), SG.ago(b.created)) }
+				r.tip = { b.target, "Reward: " .. SG.rewardText(b.reward), ("Posted by %s, %s"):format(SG.shortName(b.poster), SG.ago(b.created)) }
 				if lookText(b.target) then
 					table.insert(r.tip, 2, lookText(b.target))
 				end
@@ -1320,11 +1328,27 @@ local function refreshRecalls()
 				elseif state == "claimed" then
 					local c = row.claim
 					local where = (c.zone and c.zone ~= "") and ("  ·  " .. c.zone) or ""
+					local killer = c.claimer == SG.myName and "you" or firstName(c.claimer)
 					tint(r.pRing, T.accent)
-					r.pill:Set("ELIMINATED", "accent")
 					ink(r.c1, "accent")
-					r.sub:SetText(("by %s  ·  %s"):format(c.claimer == SG.myName and "you" or firstName(c.claimer), SG.ago(c.t)))
 					r.tip[#r.tip + 1] = ("Eliminated by %s%s, %s"):format(SG.shortName(c.claimer), where, SG.ago(c.t))
+					-- The reward: everyone sees PAID once the CEO has paid it. Only the CEO (and
+					-- demo mode, to preview it) sees TO PAY, and clicks the case to mark it paid.
+					r.pill:Set("ELIMINATED", "accent")
+					r.sub:SetText(("by %s  ·  %s"):format(killer, SG.ago(c.t)))
+					if ns.Bounty.Owes(b, c) then
+						if row.paid then
+							r.pill:Set("PAID", "accent")
+							r.tip[#r.tip + 1] = ("Reward paid by %s, %s."):format(SG.shortName(row.paid.by), SG.ago(row.paid.t))
+						elseif SG.isCEO(SG.myName) or SG.demo then
+							r.pill:Set("TO PAY", "gold")
+							r.sub:SetText(("Pay %s %s"):format(firstName(c.claimer), SG.rewardText(b.reward, 10)))
+							r.tip[#r.tip + 1] = ("Mail %s the reward, then click here to mark it paid."):format(SG.shortName(c.claimer))
+							if SG.isCEO(SG.myName) then
+								r.payId = b.id
+							end
+						end
+					end
 				else
 					tint(r.pRing, T.muted)
 					r.pill:Set("EXPIRED", "muted")
@@ -1819,28 +1843,95 @@ local function makeInput(parent, width, placeholder, maxLetters)
 	return eb
 end
 
+-- The reward: WoW's own money boxes (gold and silver; nobody posts a bounty in copper), so
+-- it's plainly gold and silver, the way the mail window shows it. If the client lacks
+-- Blizzard's template, a plain gold box with the gold coin instead.
+local function makeMoneyInput(parent)
+	local ok, m = pcall(CreateFrame, "Frame", "SmokingGnomesSpyReward", parent, "MoneyInputFrameTemplate")
+	if ok and m and m.gold and m.silver and MoneyInputFrame_GetCopper then
+		if m.copper then
+			m.copper:Hide()
+		end
+		m.boxes = { m.gold, m.silver }
+		function m:GetCopper()
+			return MoneyInputFrame_GetCopper(self) or 0
+		end
+		function m:Reset()
+			for _, box in ipairs(self.boxes) do
+				box:SetText("")
+			end
+			if self.copper then
+				self.copper:SetText("")
+			end
+		end
+		return m
+	end
+	if ok and m then
+		m:Hide() -- the template loaded but isn't the one expected
+	end
+	m = CreateFrame("Frame", nil, parent)
+	m:SetSize(86, 20)
+	local g = makeInput(m, 66, "", 7)
+	g:SetNumeric(true)
+	g:SetPoint("LEFT")
+	local coin = m:CreateTexture(nil, "ARTWORK")
+	coin:SetTexture("Interface\MoneyFrame\UI-GoldIcon")
+	coin:SetSize(13, 13)
+	coin:SetPoint("LEFT", g, "RIGHT", 4, 0)
+	m.gold, m.boxes = g, { g }
+	function m:GetCopper()
+		return (tonumber(self.gold:GetText()) or 0) * 10000
+	end
+	function m:Reset()
+		self.gold:SetText("")
+	end
+	return m
+end
+
+-- Marking a spy's reward paid, from a click on its row: asks first, as it can't be undone.
+function UI.ConfirmSpyPaid(id)
+	local b, c = SG.db.bounties[id], SG.db.claims[id]
+	if not b or not c then
+		return
+	end
+	local dialog = StaticPopupDialogs.SMOKINGGNOMES_SPY_PAID or {
+		button1 = YES or "Yes", button2 = NO or "No", timeout = 0, whileDead = true, hideOnEscape = true,
+		OnAccept = function(_, data)
+			local _, text = ns.Bounty.MarkPaid(data)
+			SG.print(text)
+		end,
+	}
+	StaticPopupDialogs.SMOKINGGNOMES_SPY_PAID = dialog
+	dialog.text = ("Mark the %s reward for %s as paid to %s?\n\nOnly once you've mailed it."):format(
+		SG.rewardText(b.reward), b.target, SG.shortName(c.claimer)):gsub("%%", "%%%%")
+	StaticPopup_Show("SMOKINGGNOMES_SPY_PAID", nil, nil, id)
+end
+
 local function postFromForm()
-	local target, reward = form.target:GetText(), form.reward:GetText()
+	local target, fromTarget = form.target:GetText(), false
 	if target == "" then
 		local okP, isPlayer = pcall(UnitIsPlayer, "target")
 		if okP and not SG.secret(isPlayer) and isPlayer == true then
-			target = SG.unitFullName("target") or ""
+			target, fromTarget = SG.unitFullName("target") or "", true
 		end
 	end
-	local ok, err = ns.Bounty.Post(target, reward)
+	local ok, err = ns.Bounty.Post(target, form.money:GetCopper(), fromTarget)
 	if ok then
 		form.target:SetText("")
-		form.reward:SetText("")
+		form.money:Reset()
 		form.target:ClearFocus()
-		form.reward:ClearFocus()
+		for _, box in ipairs(form.money.boxes) do
+			box:ClearFocus()
+		end
 	else
 		SG.print(err)
 	end
 end
 
+-- Two lines: the name, then the reward and the button.
 local function buildForm()
 	form = CreateFrame("Frame", nil, paper)
-	form:SetSize(CW, 40)
+	form:SetSize(CW, 66)
 	form:SetPoint("BOTTOMLEFT", PAD, 32)
 	local line = rule(form, "soft")
 	line:SetPoint("TOPLEFT")
@@ -1848,19 +1939,23 @@ local function buildForm()
 	local l = ptext(form, 9, "muted", "LEFT", NUM)
 	l:SetPoint("TOPLEFT", 0, -6)
 	l:SetText("REPORT A SPY  ·  OFFICERS ONLY")
+	form.target = makeInput(form, CW, "Full name (first and last), or blank for target", 40)
+	form.target:SetPoint("TOPLEFT", 0, -20)
 	local post = pageButton(form, "REPORT", "red")
 	post:SetPoint("BOTTOMRIGHT", 0, 0)
-	form.reward = makeInput(form, 70, "Reward", 30)
-	form.reward:SetPoint("RIGHT", post, "LEFT", -6, 0)
-	form.target = makeInput(form, CW - 70 - 12 - post:GetWidth(), "Name, or blank for target", 40)
-	form.target:SetPoint("RIGHT", form.reward, "LEFT", -6, 0)
+	local rl = ptext(form, 10, "muted", "LEFT", NUM)
+	rl:SetPoint("BOTTOMLEFT", 0, 5)
+	rl:SetText("Reward")
+	form.money = makeMoneyInput(form)
+	form.money:SetPoint("LEFT", rl, "RIGHT", 10, 0)
 	post:SetScript("OnEnter", function(self)
 		self.hover = true
 		self:Paint()
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:AddLine("Report a corporate spy", 1, 1, 1)
 		GameTooltip:AddLine("Leave the name empty to use your current target.", MUTED[1], MUTED[2], MUTED[3])
-		GameTooltip:AddLine("The first employee to take them out collects.", MUTED[1], MUTED[2], MUTED[3])
+		GameTooltip:AddLine("The reward is in gold and silver; the CEO pays it to whoever", MUTED[1], MUTED[2], MUTED[3])
+		GameTooltip:AddLine("takes them out first. Leave it empty for bragging rights.", MUTED[1], MUTED[2], MUTED[3])
 		GameTooltip:Show()
 	end)
 	post:SetScript("OnLeave", function(self)
@@ -1869,13 +1964,18 @@ local function buildForm()
 		GameTooltip:Hide()
 	end)
 	post:SetScript("OnClick", postFromForm)
-	form.target:SetScript("OnEnterPressed", function()
-		form.reward:SetFocus()
-	end)
-	form.target:SetScript("OnTabPressed", function()
-		form.reward:SetFocus()
-	end)
-	form.reward:SetScript("OnEnterPressed", postFromForm)
+	local boxes = form.money.boxes
+	local function toReward()
+		boxes[1]:SetFocus()
+	end
+	form.target:SetScript("OnEnterPressed", toReward)
+	form.target:SetScript("OnTabPressed", toReward)
+	for i, box in ipairs(boxes) do
+		box:SetScript("OnEnterPressed", postFromForm)
+		box:SetScript("OnTabPressed", function()
+			(boxes[i + 1] or form.target):SetFocus()
+		end)
+	end
 	form:Hide()
 end
 
@@ -2940,6 +3040,7 @@ local memo
 local MEMO_W = 320
 local MEMO_AWARDS = 3 -- commendations listed by name; any beyond that are counted
 local MEMO_PAY_ROWS = 8 -- salaries listed on the CEO's memo; the rest are on the Payroll page
+local MEMO_SPY_ROWS = 3 -- spy rewards listed there; the rest are on the Spies tab
 
 -- A small capitals caption over one of the memo's sections.
 local function memoCaption(text)
@@ -3051,7 +3152,7 @@ local function buildMemo()
 	-- The CEO's pay list (name and amount per line, then a total); officers get a note.
 	memo.offCap = memoCaption("CEO TO-DO")
 	memo.payRows = {}
-	for i = 1, MEMO_PAY_ROWS + 2 do -- salaries, the bonus, the total
+	for i = 1, MEMO_PAY_ROWS + MEMO_SPY_ROWS + 2 do -- salaries, spy rewards, the bonus, the total
 		local nm = ptext(memo, 11, "ink", "LEFT")
 		local amt = ptext(memo, 11, "gold", "RIGHT", NUM)
 		memo.payRows[i] = { name = nm, amt = amt }
@@ -3131,6 +3232,10 @@ local function memoData()
 		d.bonusTo = (h and not SG.isCEO(h.winner)) and h.winner or d.winner
 		d.bonusPaid = h and (h.paid or 0) == 1
 	end
+	-- Spy rewards the CEO still has to pay (any week).
+	if d.role == "ceo" then
+		d.spies = ns.Bounty.Unpaid()
+	end
 	local weekEnd = SG.now() + SG.secondsUntilReset() - 7 * 86400
 	d.got = {}
 	local at = (ns.Awards.Store().at) or {}
@@ -3177,8 +3282,9 @@ local function paydayText(d)
 	return none .. "No gnomes harvested. No work, no pay."
 end
 
--- The CEO's pay list for last week: { name, copper, isBonus } lines, notes (paid, nothing
--- owed, more on the Payroll page) and the commands to type once it's paid.
+-- The CEO's pay list: last week's salaries and bonus, plus spy rewards still owed, as
+-- { name, copper, isExtra } lines; notes (paid, nothing owed, more elsewhere) and how to
+-- mark each one paid.
 local function payList(d)
 	local acc = hex(T.accent)
 	local items, notes, cmds = {}, {}, {}
@@ -3207,7 +3313,17 @@ local function payList(d)
 	elseif d.bonus then
 		notes[#notes + 1] = ("No Employee of the Week bonus set. |cff%s/gnomes prize 50|r sets one."):format(acc)
 	end
-	local total = 0 -- every salary owed (listed or not) plus the bonus
+	local spies, extra = d.spies or {}, 0
+	for _, u in ipairs(spies) do
+		if u.copper > 0 and #items < MEMO_PAY_ROWS + MEMO_SPY_ROWS + 1 and extra < MEMO_SPY_ROWS then
+			items[#items + 1] = { SG.shortName(u.c.claimer) .. "  (spy: " .. u.b.target:match("^(%S+)") .. ")", u.copper, true }
+			extra = extra + 1
+		end
+	end
+	if #spies > extra then
+		notes[#notes + 1] = ("+%d more spy reward%s on the Spies tab."):format(#spies - extra, #spies - extra == 1 and "" or "s")
+	end
+	local total = 0 -- every salary owed (listed or not), the bonus and the spy rewards listed
 	if not d.payrollLater and not d.paid then
 		for _, r in ipairs(d.payList) do
 			total = total + r.pay
@@ -3220,6 +3336,9 @@ local function payList(d)
 	end
 	if #cmds > 0 then
 		notes[#notes + 1] = ("Pay by mail, then type |cff%s%s|r."):format(acc, table.concat(cmds, "|r and |cff" .. acc))
+	end
+	if #spies > 0 then
+		notes[#notes + 1] = "Spy rewards: once mailed, click each TO PAY case on the Spies tab."
 	end
 	return items, notes, total
 end
@@ -3656,7 +3775,7 @@ local function onUnitTooltip(tt, data)
 	for _, row in ipairs(ns.Bounty.List()) do
 		if row.state == "open" then
 			if SG.sameName(row.b.target, full) then
-				tt:AddLine(ICON_OPEN .. " Corporate spy  ·  " .. row.b.reward, RED[1], RED[2], RED[3])
+				tt:AddLine(ICON_OPEN .. " Corporate spy  ·  " .. SG.rewardText(row.b.reward), RED[1], RED[2], RED[3])
 				break
 			end
 		end

@@ -2,7 +2,7 @@
 --
 -- An officer posts a Recall Notice on a named player. Whoever lands the killing blow
 -- (you or your pet, open world) while the notice is open claims it automatically.
--- The earliest claim wins. Rewards are paid by the officer by hand.
+-- The earliest claim wins. The CEO (guild master) pays rewards by hand, then marks them paid.
 --
 -- Records (both signed, both relayed like player numbers):
 --   bounty: id | poster | target | reward | created | expires | status | u
@@ -61,6 +61,9 @@ local BFIELDS = { "id", "poster", "target", "reward", "created", "expires", "sta
 local BNUM = { created = true, expires = true, u = true }
 local CFIELDS = { "id", "claimer", "t", "guid", "victim", "zone" }
 local CNUM = { t = true }
+-- A reward marked paid (from 0.23.1; older versions ignore it): D|version|id|by|t|signature
+local PFIELDS = { "id", "by", "t" }
+local PNUM = { t = true }
 
 local function encode(rec, fields)
 	local out = {}
@@ -136,6 +139,37 @@ local function db()
 	return SG.db.bounties, SG.db.claims
 end
 
+local function paidDb()
+	SG.db.bountyPaid = SG.db.bountyPaid or {}
+	return SG.db.bountyPaid
+end
+
+-- A reward worth paying: an amount, or older free text. "Bragging rights" is nothing to pay,
+-- and neither is a spy the CEO took out himself (he'd be paying himself).
+function Bounty.Owes(b, c)
+	return b ~= nil and b.reward ~= "" and b.reward ~= "Bragging rights" and not (c and SG.isCEO(c.claimer))
+end
+
+-- The CEO (guild master) pays every spy reward, like salaries and bonuses, so nobody gets
+-- paid twice; only he marks them paid.
+function Bounty.MayPay(b, name)
+	return b ~= nil and SG.isCEO(name)
+end
+
+-- Who pays rewards, for messages: the guild master's name, or "the CEO" before the roster loads.
+local function payer()
+	return SG.guildMaster and SG.shortName(SG.guildMaster) or "the CEO"
+end
+
+-- The paid record for an eliminated spy's reward, or nil while it's still owed.
+function Bounty.Paid(id)
+	local p = paidDb()[id]
+	local b = db()[id]
+	if p and (not b or Bounty.MayPay(b, p.by)) then
+		return p
+	end
+end
+
 -- A claim counts if it was made while the notice was open.
 local function claimValid(b, c)
 	if not b or not c then
@@ -182,6 +216,8 @@ function Bounty.Version(kind, key)
 	if kind == "bounty" then
 		local b = bounties[key]
 		return b and b.u or 0
+	elseif kind == "paid" then
+		return paidDb()[key] and 1 or 0 -- paid records never change
 	end
 	local c = claims[key]
 	return c and (CLAIM_BASE - c.t) or 0
@@ -196,6 +232,11 @@ function Bounty.ClaimMessage(id)
 	local _, claims = db()
 	local c = claims[id]
 	return c and claimMessage(c)
+end
+
+function Bounty.PaidMessage(id)
+	local p = paidDb()[id]
+	return p and ("D|%d|%s|%s"):format(SG.VERSION, p.raw, p.sig)
 end
 
 -- Records worth relaying: open notices first, then recently closed ones and their claims.
@@ -215,6 +256,9 @@ function Bounty.RelayList()
 		end
 		if claims[id] and (not at or now - at < RELAY_CLOSED) then
 			closed[#closed + 1] = { "claim", id }
+			if paidDb()[id] then
+				closed[#closed + 1] = { "paid", id }
+			end
 		end
 	end
 	for _, rec in ipairs(closed) do
@@ -225,7 +269,8 @@ end
 
 -- Reports for the Spies tab: open ones (ending soonest first), then eliminated spies.
 -- Withdrawn reports leave the list straight away, expired ones after a day, and
--- eliminated spies stay up as trophies until the weekly reset.
+-- eliminated spies stay up as trophies until the weekly reset (longer while the reward
+-- is still unpaid, so it isn't forgotten).
 function Bounty.List()
 	local bounties = db()
 	local now, open, closed = SG.now(), {}, {}
@@ -233,16 +278,17 @@ function Bounty.List()
 	for _, b in pairs(bounties) do
 		local state, c = Bounty.State(b)
 		local at = closedAt(b, state, c)
-		local show
+		local show, paid
 		if not at then
 			open[#open + 1] = { b = b, state = state }
 		elseif state == "claimed" then
-			show = at >= weekStart
+			paid = Bounty.Paid(b.id)
+			show = at >= weekStart or (Bounty.Owes(b, c) and not paid)
 		elseif state == "expired" then
 			show = now - at < 86400
 		end -- withdrawn: not shown
 		if show then
-			closed[#closed + 1] = { b = b, state = state, claim = c, at = at }
+			closed[#closed + 1] = { b = b, state = state, claim = c, at = at, paid = paid }
 		end
 	end
 	table.sort(open, function(x, y)
@@ -266,6 +312,7 @@ function Bounty.OpenCount()
 	end
 	return n
 end
+
 
 -- Recalls completed by a player, from the notices this client knows about.
 function Bounty.CompletedBy(name)
@@ -292,31 +339,47 @@ local function findOpen(target, poster)
 	return nil
 end
 
--- Returns true on success, or false and a message for the officer.
-function Bounty.Post(target, reward)
+-- Returns true on success, or false and a message for the officer. fromTarget: the name
+-- came from the officer's target, so it's exactly as the game spells it.
+function Bounty.Post(target, reward, fromTarget)
 	local officer = SG.IsOfficer(SG.myName)
 	if officer == nil then
 		return false, "The guild roster hasn't loaded yet. Try again in a moment."
 	elseif not officer then
 		return false, "Only officers can report corporate spies."
 	end
-	-- Names can have a surname ("Legs Dogman"); capitalise each part.
+	-- Names have a surname ("Legs Dogman"); capitalise each part.
 	target = SG.fullName(trim(target)) or ""
 	if #target < 2 or #target > 40 then
-		return false, "Enter the player's name, like Fizzwick or Legs Dogman."
+		return false, "Enter the player's full name, like Legs Dogman, or target them first."
 	end
 	if target:find("%d") then
-		return false, "\"" .. target .. "\" looks like a reward, not a name. Use /gnomes spy Name reward, or target the player first."
+		return false, "\"" .. target .. "\" looks like a reward, not a name. Use /gnomes spy Full Name 50g, or target the player first."
+	end
+	-- A first name alone would match anyone with that first name, so typed names need both.
+	if not fromTarget and not target:find("%s") then
+		return false, ("Use %s's full name, first and last (like Legs Dogman), or target them and leave the name empty."):format(target)
 	end
 	target = target:gsub("(%S)(%S*)", function(a, b) return a:upper() .. b end)
 	if findOpen(target) then
 		return false, "There's already a spy report on " .. target .. "."
 	end
-	reward = trim(reward)
-	if reward == "" then
-		reward = "Bragging rights"
+	-- The reward is an amount of gold, so nobody misreads it: copper from the money boxes,
+	-- or text like "50g" from /gnomes spy. Stored as "50g" or "50g 25s" (older versions show
+	-- it as it is); nothing at all is "Bragging rights".
+	local copper
+	if type(reward) == "number" then
+		copper = math.max(0, math.floor(reward))
+	else
+		reward = trim(reward)
+		if reward ~= "" then
+			copper = SG.parseMoney(reward)
+			if not copper then
+				return false, "Rewards are gold: type an amount like 50g or 50g 25s."
+			end
+		end
 	end
-	reward = reward:sub(1, 30)
+	reward = (copper and copper > 0) and SG.money(copper) or "Bragging rights"
 
 	local now = SG.now()
 	local b = {
@@ -339,7 +402,7 @@ function Bounty.Post(target, reward)
 	elseif Bounty.Face(target) then
 		Bounty.ShareFace(target) -- seen before: share what we know
 	end
-	ns.UI.Notice("Corporate spy: " .. target, "red", "Reward: " .. reward, "Reported to the guild. Zero tolerance: it's on sight.")
+	ns.UI.Notice("Corporate spy: " .. target, "red", "Reward: " .. SG.rewardText(reward), "Reported to the guild. Zero tolerance: it's on sight.")
 	ns.UI.Refresh()
 	return true
 end
@@ -387,9 +450,9 @@ function Bounty.OnKill(guid, name, realm, zone, kind)
 			if better(c, claims[id]) then
 				claims[id] = c
 				ns.Sync.Enqueue("claim", id, true, true)
-				ns.UI.Notice("Spy eliminated!", "gold", name .. "  ·  Reward: " .. b.reward,
-					"Collect from " .. SG.shortName(b.poster) .. ".")
-				SG.print(("You eliminated corporate spy %s. Collect %s from %s."):format(name, b.reward, SG.shortName(b.poster)))
+				local pays = Bounty.Owes(b, c) and ((" %s pays it out."):format(payer())) or ""
+				ns.UI.Notice("Spy eliminated!", "gold", name .. "  ·  Reward: " .. SG.rewardText(b.reward), (pays:gsub("^ ", "")))
+				SG.print(("You eliminated corporate spy %s. Reward: %s.%s"):format(name, SG.rewardText(b.reward), pays))
 			end
 		end
 	end
@@ -419,9 +482,9 @@ function Bounty.Receive(raw, sig, sender)
 	local fresh = SG.now() - b.u < NEWS_WINDOW
 	if b.status == "open" and not old and SG.now() < b.expires then
 		if fresh then
-			ns.UI.Notice("Corporate spy: " .. b.target, "red", "Reward: " .. b.reward,
+			ns.UI.Notice("Corporate spy: " .. b.target, "red", "Reward: " .. SG.rewardText(b.reward),
 				"Reported by " .. SG.shortName(b.poster) .. ". It's on sight.")
-			SG.print(("Corporate spy reported: %s. Reward: %s. Reported by %s. It's on sight."):format(b.target, b.reward, SG.shortName(b.poster)))
+			SG.print(("Corporate spy reported: %s. Reward: %s. Reported by %s. It's on sight."):format(b.target, SG.rewardText(b.reward), SG.shortName(b.poster)))
 		end
 		if Bounty.Face(b.target) then
 			Bounty.ShareFace(b.target) -- I've seen this one before: the guild gets their portrait
@@ -458,9 +521,103 @@ function Bounty.ReceiveClaim(raw, sig, sender)
 	claims[c.id] = c
 
 	if b and not hadClaim and c.claimer ~= SG.myName and SG.now() - c.t < NEWS_WINDOW then
-		ns.UI.Notice("Spy eliminated", "gold", SG.shortName(c.claimer) .. " took out " .. b.target,
-			"Reward: " .. b.reward .. ".")
-		SG.print(("%s eliminated corporate spy %s (%s)."):format(SG.shortName(c.claimer), b.target, b.reward))
+		if SG.isCEO(SG.myName) and Bounty.Owes(b, c) then
+			-- The CEO pays it: say so plainly.
+			ns.UI.Notice("Spy reward to pay", "gold", ("Pay %s %s"):format(SG.shortName(c.claimer), SG.rewardText(b.reward)),
+				("For %s. Mail it, then click the case on the Spies tab."):format(b.target))
+			SG.print(("%s eliminated corporate spy %s. Pay them %s by mail, then click the case on the Spies tab."):format(
+				SG.shortName(c.claimer), b.target, SG.rewardText(b.reward)))
+		else
+			ns.UI.Notice("Spy eliminated", "gold", SG.shortName(c.claimer) .. " took out " .. b.target,
+				"Reward: " .. SG.rewardText(b.reward) .. ".")
+			SG.print(("%s eliminated corporate spy %s (%s)."):format(SG.shortName(c.claimer), b.target, SG.rewardText(b.reward)))
+		end
+	end
+	ns.UI.Refresh()
+end
+
+---------------------------------------------------------------------------
+-- Paying out: the CEO mails the reward, then marks it paid. His Spies tab shows TO PAY
+-- until then; everyone sees PAID afterwards, and the winner gets a popup.
+---------------------------------------------------------------------------
+
+-- Rewards the CEO still has to pay, oldest first: { b, c, copper } (copper 0 for older
+-- free-text rewards).
+function Bounty.Unpaid()
+	local bounties, claims = db()
+	local out = {}
+	for id, c in pairs(claims) do
+		local b = bounties[id]
+		if claimValid(b, c) and Bounty.Owes(b, c) and not Bounty.Paid(id) then
+			out[#out + 1] = { b = b, c = c, copper = SG.parseMoney(b.reward) or 0 }
+		end
+	end
+	table.sort(out, function(x, y)
+		return x.c.t < y.c.t
+	end)
+	return out
+end
+
+function Bounty.MarkPaid(id)
+	local b = db()[id]
+	local state, c
+	if b then
+		state, c = Bounty.State(b)
+	end
+	if state ~= "claimed" then
+		return false, "That spy hasn't been eliminated."
+	elseif not Bounty.Owes(b, c) then
+		return false, "That report had no reward to pay."
+	elseif not Bounty.MayPay(b, SG.myName) then
+		return false, "The CEO pays spy rewards, so nobody gets paid twice."
+	elseif Bounty.Paid(id) then
+		return false, "That reward is already marked paid."
+	end
+	local p = { id = id, by = SG.myName, t = SG.now() }
+	seal(p, PFIELDS, "D")
+	paidDb()[id] = p
+	ns.Sync.MarkHeard("paid", id, 1)
+	ns.Sync.Enqueue("paid", id, true, true)
+	ns.UI.Refresh()
+	return true, ("Marked the %s reward for %s as paid to %s."):format(SG.rewardText(b.reward), b.target, SG.shortName(c.claimer))
+end
+
+-- /gnomes spy paid <name>: the newest unpaid reward for that spy.
+function Bounty.MarkPaidFor(target)
+	local best
+	for id, b in pairs(db()) do
+		local state, c = Bounty.State(b)
+		if SG.sameName(b.target, target) and state == "claimed" and Bounty.Owes(b, c) and not Bounty.Paid(id)
+			and (not best or b.created > best.created) then
+			best = b
+		end
+	end
+	if not best then
+		return false, ("No unpaid spy reward for %s."):format(target)
+	end
+	return Bounty.MarkPaid(best.id)
+end
+
+-- A guildmate's D message.
+function Bounty.ReceivePaid(raw, sig)
+	local p = decode(raw, sig, PFIELDS, PNUM, "D")
+	if not p or p.by == "" or p.t > SG.now() + 600 then
+		return
+	end
+	ns.Sync.MarkHeard("paid", p.id, 1)
+	local store = paidDb()
+	if store[p.id] then
+		return
+	end
+	local bounties, claims = db()
+	local b, c = bounties[p.id], claims[p.id]
+	if b and not Bounty.MayPay(b, p.by) then
+		return
+	end
+	store[p.id] = p
+	if b and c and c.claimer == SG.myName and SG.now() - p.t < NEWS_WINDOW then
+		ns.UI.Notice("Reward paid", "gold", ("%s for %s"):format(SG.rewardText(b.reward), b.target),
+			("From %s. Check your mail."):format(SG.shortName(p.by)))
 	end
 	ns.UI.Refresh()
 end
@@ -699,11 +856,31 @@ function Bounty.Load()
 			claims[id] = nil
 		end
 	end
+	local store = paidDb()
+	for id, stored in pairs(store) do
+		local p = decode(stored.raw, stored.sig, PFIELDS, PNUM, "D")
+		if p and p.id == id and bounties[id] then
+			store[id] = p
+		else
+			store[id] = nil -- edited, or its report has been cleared away
+		end
+	end
 	-- Give relays a moment, then mention open notices once.
 	C_Timer.After(30, function()
 		local n = Bounty.OpenCount()
 		if n > 0 then
 			SG.print((n == 1 and "1 corporate spy at large." or (n .. " corporate spies at large.")) .. " Type /gnomes to see them.")
+		end
+		-- The CEO: any spy rewards still to pay.
+		if SG.isCEO(SG.myName) then
+			local due, copper = Bounty.Unpaid(), 0
+			for _, u in ipairs(due) do
+				copper = copper + u.copper
+			end
+			if #due > 0 then
+				SG.print(("%d spy reward%s to pay%s. They're marked TO PAY on the Spies tab."):format(#due, #due == 1 and "" or "s",
+					copper > 0 and (" (" .. SG.coinText(copper) .. ")") or ""))
+			end
 		end
 	end)
 end

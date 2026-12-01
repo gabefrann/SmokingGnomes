@@ -56,13 +56,16 @@ Last week's top harvester (not counting the CEO) is **Employee of the Week** for
 
 ## Corporate Spies (bounties)
 - **Who can post:** the guild master and the rank directly below (guild rank index 0 and 1). To change this, edit `OFFICER_RANK` at the top of `Bounty.lua`.
-- **How to report one:** use the **Spies** tab: type a name (or leave it empty to use your current target), add a reward, then click **Report**. Or type `/gnomes spy Fizzwick 50 gold`.
+- **How to report one:** use the **Spies** tab: type the spy's full name, first and last (or leave it empty to use your current target), set the reward in the game's own gold and silver boxes, then click **Report**. Or type `/gnomes spy Legs Dogman 50g`. A first name alone isn't accepted: it could match someone else with that first name.
 - **Who it can target:** any player, not just gnomes. Use `Name-Realm` for players from another realm.
 - **Claiming:** the first guildmate to land the killing blow (or whose pet does) in the open world claims it automatically. If two claims arrive, the earlier kill wins. The addon checks that the claimed kill really was the named player whenever it can.
-- **Rewards:** the officer pays these by hand. The addon only records who earned what.
+- **Rewards:** always an amount of gold (and silver), shown with the game's coin icons so nobody misreads it. No amount means bragging rights.
+- **Collecting:** whoever lands the killing blow (you or your pet, open world) while the case is open claims it; the earliest kill wins. **The CEO pays every spy reward**, like salaries and bonuses, so nobody gets paid twice.
+- **For the CEO:** a popup says who to pay as soon as a spy is eliminated ("Pay Lih 5g"), a chat line at login lists any rewards still due, they're on his weekly memo's pay list, and his Spies tab marks them **TO PAY**. Once he's mailed it, he clicks the case (or types `/gnomes spy paid Legs Dogman`) to mark it paid.
+- **For everyone else:** the case says **ELIMINATED**, then **PAID** once the CEO has paid it, and the winner gets a popup. Cases still to be paid stay on the list past the weekly reset until they're paid.
 - **The list:** withdrawn reports disappear straight away, expired ones after a day, and eliminated spies stay on the tab as trophies until the weekly reset.
 - **Expiry:** reports expire after 7 days. The officer who reported a spy can withdraw it with shift + right-click on the Spies tab, or `/gnomes spy cancel Fizzwick`.
-- **Portraits:** a spy shows their race icon (or class icon) once anyone in the guild running the addon has seen them up close (target, mouseover or nameplate). Reporting your current target includes their look straight away. The addon remembers enemy players it has seen for 30 days. Guildmates who were offline get the portrait with the case when they next log in.
+- **Portraits:** a spy shows their race icon (or class icon) once anyone in the guild running the addon has seen them up close (target, mouseover or nameplate). Reporting your current target includes their look straight away. The addon remembers enemy players it has seen for 30 days. Guildmates who were offline get the portrait with the case when they next log in. A spy the company has already harvested shows the gnome icon straight away (the male one, as kill records don't say which) until someone sees them up close.
 - **Last seen:** once anyone running the addon spots a reported spy, the case says where and when ("Seen in Felwood, 20m ago"). Sightings go to the guild every 5 minutes at most per spy.
 - **What everyone sees:** a popup when a spy is reported or eliminated, a red "Corporate spy" line when hovering them in the world, and "Spies eliminated" in each player's tooltip on the board.
 - Notices and claims are signed and relayed the same way as kill counts, so people who were offline still get them.
@@ -170,8 +173,9 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 | `/gnomes payroll paid` | CEO: mark last week's payroll as paid |
 | `/gnomes payroll cap <gold>` | Officers: weekly payroll budget (0 for no cap) |
 | `/gnomes spies` | List suspected corporate spies in chat |
-| `/gnomes spy <name> [reward]` | Officers: report a corporate spy (leave the name out to use your target) |
+| `/gnomes spy <full name> [gold]` | Officers: report a corporate spy, e.g. `Legs Dogman 50g` (leave the name out to use your target) |
 | `/gnomes spy cancel <name>` | Officers: withdraw your report |
+| `/gnomes spy paid <name>` | CEO: mark an eliminated spy's reward as paid |
 | `/gnomes who` | Officers: who in the guild has the addon and which version, plus guildmates online without it and how many have never been seen with it |
 | `/gnomes toast` | Turn popups on or off |
 | `/gnomes gank` | Gank mode on or off |

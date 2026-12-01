@@ -1146,6 +1146,62 @@ function SG.money(copper)
 	return table.concat(out, " ")
 end
 
+-- An amount of money typed as text, in copper: "50", "50g", "50 gold", "1g 50s", "75s",
+-- "2,500g". A bare number is gold. nil when the text isn't an amount ("a hug").
+function SG.parseMoney(s)
+	s = tostring(s or ""):lower():gsub(",", ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if s == "" then
+		return nil
+	end
+	local n = tonumber(s)
+	if n then
+		return n >= 0 and math.floor(n * 10000 + 0.5) or nil
+	end
+	local UNITS = { g = 10000, gold = 10000, s = 100, silver = 100, c = 1, copper = 1 }
+	local total, found = 0, false
+	for amount, unit in s:gmatch("(%d+%.?%d*)%s*(%a+)") do
+		if not UNITS[unit] then
+			return nil
+		end
+		total, found = total + math.floor(tonumber(amount) * UNITS[unit] + 0.5), true
+	end
+	if not found or s:gsub("%d+%.?%d*%s*%a+", ""):match("%S") then
+		return nil -- something other than amounts and units
+	end
+	return total
+end
+
+-- A spy reward for display: the game's coin icons for an amount ("5" and a gold coin),
+-- the text itself for anything else (old free-text rewards, "Bragging rights"). Drawn
+-- here rather than with GetCoinTextureString, which WoW Forever doesn't have.
+local COINS = {
+	{ 10000, "Interface\\MoneyFrame\\UI-GoldIcon" },
+	{ 100, "Interface\\MoneyFrame\\UI-SilverIcon" },
+	{ 1, "Interface\\MoneyFrame\\UI-CopperIcon" },
+}
+function SG.rewardText(s, size)
+	local copper = SG.parseMoney(s)
+	if not copper or copper <= 0 then
+		return s or ""
+	end
+	return SG.coinText(copper, size)
+end
+
+-- An amount in copper with the game's coin icons: "5" and a gold coin, "25" and a silver one.
+function SG.coinText(copper, size)
+	copper = math.max(0, math.floor(copper or 0))
+	size = size or 12
+	local out = {}
+	for _, coin in ipairs(COINS) do
+		local n = math.floor(copper / coin[1])
+		copper = copper % coin[1]
+		if n > 0 then
+			out[#out + 1] = ("%d|T%s:%d:%d:2:0|t"):format(n, coin[2], size, size)
+		end
+	end
+	return table.concat(out, " ")
+end
+
 -- Last week's winner is this week's Employee of the Week.
 function SG.isEmployeeOfWeek(name)
 	local winner = SG.lastWeekWinner()
@@ -1239,8 +1295,9 @@ local HELP = {
 	"/gnomes payroll paid  CEO: mark last week's payroll as paid (employees get a popup)",
 	"/gnomes payroll cap <gold>  officers: the most payroll may cost in a week (0 for no cap)",
 	"/gnomes spies  list suspected corporate spies",
-	"/gnomes spy <name> [reward]  officers: report a corporate spy (or target the player)",
+	"/gnomes spy <full name> [gold]  officers: report a corporate spy, e.g. Legs Dogman 50g (or target the player)",
 	"/gnomes spy cancel <name>  officers: withdraw your report",
+	"/gnomes spy paid <name>  CEO: mark an eliminated spy's reward as paid",
 	"/gnomes who  officers: who in the guild has the addon (and which version), and who doesn't yet",
 	"/gnomes toast  turn the kill popup on or off",
 	"/gnomes minimap  hide or show the minimap button",
@@ -1382,7 +1439,8 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		-- /gnomes recall <name> [reward]   /gnomes recall cancel <name>   (name defaults to your target)
 		local rest = (msg or ""):match("^%s*%S+%s*(.*)$") or ""
 		local cancel = rest:lower():match("^cancel%s") ~= nil or rest:lower() == "cancel"
-		if cancel then
+		local paid = rest:lower():match("^paid%s") ~= nil or rest:lower() == "paid" -- /gnomes spy paid <name>
+		if cancel or paid then
 			rest = rest:gsub("^%S+%s*", "")
 		end
 		-- Name: one word, or two if the second is capitalised like a surname ("Legs Dogman").
@@ -1394,23 +1452,26 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 				name, reward = name .. " " .. surname, after
 			end
 		end
+		local fromTarget = false
 		if not name then
 			local okT, isPlayer = call(UnitIsPlayer, "target")
 			if okT and not SG.secret(isPlayer) and isPlayer == true then
-				name = SG.unitFullName("target")
+				name, fromTarget = SG.unitFullName("target"), true
 			end
 		end
 		if not name then
-			SG.print("Usage: /gnomes spy <name> [reward], or target the player first.")
+			SG.print("Usage: /gnomes spy <full name> [gold], like /gnomes spy Legs Dogman 50g, or target the player first.")
 			return
 		end
 		local ok, err
 		if cancel then
 			ok, err = ns.Bounty.Cancel(name)
+		elseif paid then
+			ok, err = ns.Bounty.MarkPaidFor(name)
 		else
-			ok, err = ns.Bounty.Post(name, reward)
+			ok, err = ns.Bounty.Post(name, reward, fromTarget)
 		end
-		if not ok then
+		if not ok or paid then
 			SG.print(err)
 		elseif cancel then
 			SG.print("Spy report withdrawn.")
@@ -1420,7 +1481,7 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		local shown = 0
 		for _, row in ipairs(list) do
 			if row.state == "open" then
-				print(("  %s  ·  %s  ·  posted by %s"):format(row.b.target, row.b.reward, SG.shortName(row.b.poster)))
+				print(("  %s  ·  %s  ·  posted by %s"):format(row.b.target, SG.rewardText(row.b.reward), SG.shortName(row.b.poster)))
 				shown = shown + 1
 			end
 		end
