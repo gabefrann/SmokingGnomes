@@ -11,6 +11,10 @@
 --   P|version|<6 fields>|signature              a week's payroll marked paid, see Payroll.lua
 --   S|version|name|class|level|map              a gnome spotted in gank mode (not signed:
 --                                               display only, shown to members on that map)
+--   E|version|name|class|race|sex|zone|seenAt|seenBy
+--                                               a reported spy's look and last sighting, for
+--                                               portraits and "last seen" (not signed: display
+--                                               only), see Bounty.lua
 -- The owner of a record sends it when it changes. Anyone may relay any record, so news
 -- made while you were offline still reaches you through whoever is online. A record is
 -- only replaced by a newer, valid one.
@@ -28,6 +32,8 @@ local MAX_TRIES = 24         -- then drop the message; the next event queues it 
 local HEARD_WINDOW = 120     -- skip relaying a version someone else sent this recently
 local RELAY_DELAY = { 3, 10 } -- random wait before relaying, so one player usually goes first
 local RELAY_MAX_AGE = 60 * 86400
+local RELAY_SLACK = 3600     -- treat a returning player as away a little longer, to cover gaps
+local RECENT_WEEKS = 8       -- bonus and payroll records relayed to everyone for this many weeks
 local FRESH_HOLD = 45        -- after a blank start, wait this long for the guild's copy of me
 local BURST = 3              -- kills allowed in one update regardless of time passed...
 local KILL_SECONDS = 30      -- ...plus one per 30 s since the previous update
@@ -66,6 +72,8 @@ local function messageFor(item)
 		return ns.Ledger.Message(item.key)
 	elseif item.kind == "spot" then
 		return ns.Gank.SpotMessage(item.key)
+	elseif item.kind == "face" then
+		return ns.Bounty.FaceMessage(item.key)
 	elseif item.kind == "fame" then
 		return ns.Hall.Message(item.key)
 	elseif item.kind == "payroll" then
@@ -80,8 +88,10 @@ local function versionOf(kind, key)
 		return e and e.u or 0
 	elseif kind == "kill" then
 		return SG.db.kills[key] and 1 or 0 -- kill records never change
+	elseif kind == "face" then
+		return ns.Bounty.FaceVersion(key) -- the latest sighting wins
 	elseif kind == "spot" then
-		return 1 -- a guildmate who just shared the same gnome makes mine unnecessary
+		return 1 -- a guildmate who just shared the same one makes mine unnecessary
 	elseif kind == "fame" then
 		return ns.Hall.Version(key)
 	elseif kind == "payroll" then
@@ -226,9 +236,21 @@ function Sync.Queue(delay)
 	end)
 end
 
--- Relay everything I know: the player who just logged in first, then Recall Notices
--- and claims, then everyone else's numbers (most recently updated first), then the
--- company's gnome kills since `since`. Versions someone else just sent are skipped.
+-- Players' numbers that changed while someone was away (last online at `since`), or nil
+-- for "send them all": their last login is unknown, or it was before this week's reset
+-- (one full refresh a week mends anything a dropped message left out).
+local function changedSince(since)
+	local weekStart = SG.now() + SG.secondsUntilReset() - 7 * 86400
+	if not since or since < weekStart then
+		return nil
+	end
+	return since - RELAY_SLACK
+end
+
+-- Relay what the player who just logged in may lack: their own numbers first, then Recall
+-- Notices and claims, recent bonus and payroll records, everyone else's numbers that changed
+-- while they were away (most recent first), then the company's gnome kills since `since`.
+-- Versions someone else just sent are skipped.
 local function relayAll(first, since)
 	if first and SG.db.players[first] then
 		Sync.Enqueue("entry", first)
@@ -236,17 +258,21 @@ local function relayAll(first, since)
 	for _, rec in ipairs(ns.Bounty.RelayList()) do
 		Sync.Enqueue(rec[1], rec[2])
 	end
-	for _, rec in ipairs(ns.Hall.RelayList()) do
+	-- Older weeks are settled; a player with no known last login gets them all.
+	local fromWeek = since and (SG.weekId() - RECENT_WEEKS * 7) or nil
+	for _, rec in ipairs(ns.Hall.RelayList(fromWeek)) do
 		Sync.Enqueue(rec[1], rec[2])
 	end
-	for _, rec in ipairs(ns.Payroll.RelayList()) do
+	for _, rec in ipairs(ns.Payroll.RelayList(fromWeek)) do
 		Sync.Enqueue(rec[1], rec[2])
 	end
 	local kills = ns.Ledger.RelayList(since)
 	local list = {}
 	local cutoff = SG.now() - RELAY_MAX_AGE
+	local changed = changedSince(since) or 0
 	for name, e in pairs(SG.db.players) do
-		if name ~= SG.myName and name ~= first and ((e.total or 0) > 0 or (e.assists or 0) > 0) and (e.u or 0) > cutoff then
+		if name ~= SG.myName and name ~= first and ((e.total or 0) > 0 or (e.assists or 0) > 0) and (e.u or 0) > cutoff
+			and (e.u or 0) >= changed then
 			list[#list + 1] = name
 		end
 	end
@@ -559,9 +585,14 @@ function Sync.OnMessage(prefix, text, channel, sender)
 		if e then
 			e.seen = SG.now()
 		end
-		Sync.Queue(math.random(1, 4))
 		local since = tonumber(p[3])
-		scheduleRelay(sender, (since and since > 0) and since or nil)
+		since = (since and since > 0) and since or nil
+		-- My own numbers, unless they haven't changed since this guildmate was last online.
+		local mine, changed = SG.db.players[SG.myName], changedSince(since)
+		if not changed or (mine and (mine.u or 0) >= changed) then
+			Sync.Queue(math.random(1, 4))
+		end
+		scheduleRelay(sender, since)
 	elseif kind == "R" and SG.FIELD_COUNTS[#p - 4] then
 		-- Names may come without a realm: WoW Forever doesn't report one.
 		local name = p[3]
@@ -580,6 +611,10 @@ function Sync.OnMessage(prefix, text, channel, sender)
 		-- S|version|name|class|level|map: a gnome a guildmate just spotted (gank mode)
 		Sync.MarkHeard("spot", p[3], 1)
 		ns.Gank.Remote(sender, p[3], p[4], p[5], p[6])
+	elseif kind == "E" and (#p == 6 or #p == 9) then
+		-- E|version|name|class|race|sex|zone|seenAt|seenBy: a reported spy's look and last sighting
+		Sync.MarkHeard("face", p[3], tonumber(p[8]) or 1)
+		ns.Bounty.ReceiveFace(p[3], p[4], p[5], p[6], p[7], p[8], p[9])
 	elseif kind == "B" or kind == "C" then
 		-- fields sit between the version and the signature
 		local raw = table.concat(p, "|", 3, #p - 1)

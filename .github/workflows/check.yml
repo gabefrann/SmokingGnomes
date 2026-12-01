@@ -1,0 +1,24 @@
+# Every push to main: the Lua files must compile under Lua 5.1 (the game's version) and the
+# Commendations tests must pass. The release build runs the same check before publishing.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lua 5.1 syntax and tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+          luac5.1 -p *.lua
+          lua5.1 tests/awards_test.lua .

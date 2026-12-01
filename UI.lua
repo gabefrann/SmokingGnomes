@@ -482,9 +482,61 @@ local function ladderTooltip(owner)
 	GameTooltip:Show()
 end
 
--- Spies: the class icon when gank mode saw them this session, else a plain portrait.
+-- The race icon ("raceicon-gnome-female"), from the game's atlases or the older
+-- character-creation sheet. Returns false if this client has neither.
+local RACE_SHEET = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Races"
+local function setRaceIcon(tex, race, sex)
+	local r, g = race:lower(), sex == 3 and "female" or "male"
+	if C_Texture and C_Texture.GetAtlasInfo then
+		for _, atlas in ipairs({ ("raceicon128-%s-%s"):format(r, g), ("raceicon-%s-%s"):format(r, g) }) do
+			if C_Texture.GetAtlasInfo(atlas) then
+				tex:SetTexCoord(0, 1, 0, 1)
+				tex:SetAtlas(atlas)
+				return true
+			end
+		end
+	end
+	local coords = RACE_ICON_TCOORDS and RACE_ICON_TCOORDS[race:upper() .. "_" .. g:upper()]
+	if coords then
+		tex:SetTexture(RACE_SHEET)
+		tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+		return true
+	end
+	return false
+end
+
+-- "Gnome Rogue", from what we know of a spy's look, or nil.
+local function lookText(name)
+	local class, race = ns.Bounty.Face(name)
+	class = class or (ns.Gank and ns.Gank.Seen and ns.Gank.Seen(name))
+	local raceName = race and (race == "Scourge" and "Undead" or race:gsub("(%l)(%u)", "%1 %2"))
+	local className = class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class]
+	if raceName or className then
+		local text = ((raceName or "") .. " " .. (className or "")):gsub("^ ", ""):gsub(" $", "")
+		return text
+	end
+end
+
+-- "Seen in Felwood, 20m ago" for a spy someone in the guild has spotted, plus a fuller
+-- tooltip line; nil if nobody has.
+local function seenText(name)
+	local zone, t, by = ns.Bounty.LastSeen(name)
+	if not t then
+		return nil
+	end
+	local short = zone and ("Seen in %s, %s"):format(zone, SG.ago(t)) or ("Seen %s"):format(SG.ago(t))
+	local who = by and (by == SG.myName and " by you" or (" by " .. SG.shortName(by))) or ""
+	return short, ("Last seen%s%s, %s."):format(zone and (" in " .. zone) or "", who, SG.ago(t))
+end
+
+-- Spies: their race icon if anyone in the guild has seen them, else their class icon,
+-- else the plain portrait.
 local function setPortrait(tex, name)
-	local class = ns.Gank and ns.Gank.Seen and ns.Gank.Seen(name)
+	local class, race, sex = ns.Bounty.Face(name)
+	if race and setRaceIcon(tex, race, sex) then
+		return
+	end
+	class = class or (ns.Gank and ns.Gank.Seen and ns.Gank.Seen(name))
 	local coords = class and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]
 	if coords then
 		tex:SetTexture(CLASS_ICONS)
@@ -493,6 +545,16 @@ local function setPortrait(tex, name)
 		tex:SetTexture(PORTRAIT)
 		tex:SetTexCoord(0, 1, 0, 1)
 	end
+end
+
+-- Crop a portrait to a circle, so square icons sit cleanly inside their ring.
+local function roundMask(tex, parent)
+	pcall(function()
+		local m = parent:CreateMaskTexture()
+		m:SetTexture(CIRCLE, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		m:SetAllPoints(tex)
+		tex:AddMaskTexture(m)
+	end)
 end
 
 -- A small × that withdraws the spy report in its parent's cancelTarget (your own reports).
@@ -606,6 +668,7 @@ local function makeRow()
 	r.portrait = r:CreateTexture(nil, "ARTWORK", nil, 2)
 	r.portrait:SetSize(24, 24)
 	r.portrait:SetPoint("CENTER", r.pRing, "CENTER", 0, 0)
+	roundMask(r.portrait, r)
 	r.dot = disc(r, 6, "ARTWORK", 3)
 	r.name = ptext(r, 12, "ink")
 	r.sub = ptext(r, 10, "muted", "LEFT", NARROW)
@@ -1030,13 +1093,20 @@ local function refreshBoard()
 	if report and champion then
 		local _, pts = SG.lastWeekWinner()
 		band.pts:SetText(pts .. " pts")
-		local room = CW - 36 - math.ceil(band.label:GetStringWidth()) - 6 - math.ceil(band.pts:GetStringWidth()) - 16
-		-- The full name if it fits (shrinking a size or two), else the first name: never "Zul'mar...".
+		band.ptsText = pts .. " points"
+		local room = CW - 36 - math.ceil(band.label:GetStringWidth()) - 16
+		-- The full name comes first: the points step aside (to the tooltip) when both don't
+		-- fit, and only a name too long for the whole band falls back to the first name.
 		local full = SG.shortName(champion)
-		fitText(band.name, full, room)
+		fitText(band.name, full, room - math.ceil(band.pts:GetStringWidth()) - 6)
 		if band.name:IsTruncated() then
-			fitText(band.name, full:match("^(%S+)") or full, room)
+			band.pts:SetText("")
+			fitText(band.name, full, room)
+			if band.name:IsTruncated() then
+				fitText(band.name, full:match("^(%S+)") or full, room)
+			end
 		end
+		band.full = full
 		place(band, 26)
 		cursor = cursor + 12
 	end
@@ -1145,6 +1215,10 @@ local function refreshZones()
 				r.c2:SetText(z.n)
 				r.tipColor = ACCENT
 				r.tip = { z.zone, ("%d gnome%s this month, %d all time"):format(z.month, z.month == 1 and "" or "s", z.n) }
+				if z.hx then
+					r.tip[#r.tip + 1] = ("Hot spot this month: around %d, %d (from %d kill%s)"):format(
+						math.floor(z.hx * 100 + 0.5), math.floor(z.hy * 100 + 0.5), z.hn, z.hn == 1 and "" or "s")
+				end
 				if z.last and z.lastBy then
 					r.tip[#r.tip + 1] = ("Last harvest: %s, %s"):format(SG.shortName(z.lastBy), SG.ago(z.last))
 				end
@@ -1185,10 +1259,17 @@ local function refreshRecalls()
 		local b = list[best].b
 		setPortrait(card.portrait, b.target)
 		fitText(card.name, b.target, CW - 66 - 12)
-		card.detail:SetText(("By %s  ·  %s left"):format(firstName(b.poster), SG.duration(b.expires - now)))
+		local seen, seenTip = seenText(b.target)
+		card.detail:SetText(("%s  ·  %s left"):format(seen or ("By " .. firstName(b.poster)), SG.duration(b.expires - now)))
 		fitText(card.reward, b.reward, 90)
 		card.tip = { b.target, "Reward: " .. b.reward, ("Posted by %s, %s"):format(SG.shortName(b.poster), SG.ago(b.created)),
 			"Kill them in the open world to claim it." }
+		if seenTip then
+			table.insert(card.tip, 2, seenTip)
+		end
+		if lookText(b.target) then
+			table.insert(card.tip, 2, lookText(b.target))
+		end
 		if b.poster == SG.myName then
 			card.cancelTarget = b.target
 			card.tip[#card.tip + 1] = "Your report: click × to withdraw it."
@@ -1218,11 +1299,19 @@ local function refreshRecalls()
 				fitText(r.c1, b.reward, 40)
 				r.tipColor = GOLD
 				r.tip = { b.target, "Reward: " .. b.reward, ("Posted by %s, %s"):format(SG.shortName(b.poster), SG.ago(b.created)) }
+				if lookText(b.target) then
+					table.insert(r.tip, 2, lookText(b.target))
+				end
 				if state == "open" then
 					tint(r.pRing, T.red)
 					r.pill:Set("AT LARGE", "red")
 					ink(r.c1, "gold")
-					r.sub:SetText(("By %s  ·  %s left"):format(firstName(b.poster), SG.duration(b.expires - now)))
+					local seen, seenTip = seenText(b.target)
+					r.sub:SetText(seen or ("By %s  ·  %s left"):format(firstName(b.poster), SG.duration(b.expires - now)))
+					if seenTip then
+						r.tip[#r.tip + 1] = seenTip
+						r.tip[#r.tip + 1] = SG.duration(b.expires - now) .. " left."
+					end
 					r.tip[#r.tip + 1] = "Kill them in the open world to claim it."
 					if b.poster == SG.myName then
 						r.cancelTarget = b.target
@@ -2187,6 +2276,19 @@ local function buildHead()
 	band.name:SetPoint("LEFT", band.label, "RIGHT", 6, 0)
 	band.pts = ptext(band, 10, "muted", "RIGHT", NUM)
 	band.pts:SetPoint("RIGHT", -10, 0)
+	band:EnableMouse(true)
+	band:SetScript("OnEnter", function(self)
+		if not self.full then
+			return
+		end
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:AddLine("Employee of the Week", 1, 1, 1)
+		GameTooltip:AddLine(self.full, GOLD[1], GOLD[2], GOLD[3])
+		GameTooltip:AddLine(("Week ending %s  ·  %s"):format(ns.Hall.WeekLabel(SG.weekId() - 7), self.ptsText or ""),
+			MUTED[1], MUTED[2], MUTED[3])
+		GameTooltip:Show()
+	end)
+	band:SetScript("OnLeave", GameTooltip_Hide)
 
 	-- Column header.
 	heads = CreateFrame("Frame", nil, paper)
@@ -2260,6 +2362,7 @@ local function buildParts()
 	card.portrait = card:CreateTexture(nil, "ARTWORK", nil, 2)
 	card.portrait:SetSize(42, 42)
 	card.portrait:SetPoint("CENTER", card.ring, "CENTER", 0, 0)
+	roundMask(card.portrait, card)
 	card.label = ptext(card, 9, "red", "LEFT", NUM)
 	card.label:SetPoint("TOPLEFT", 66, -10)
 	card.label:SetText("MOST WANTED")
@@ -2573,6 +2676,10 @@ function UI.Refresh()
 	snapRanks()
 end
 
+-- Self-contained sections (font preview, demo mode, weekly memo) each sit in a do-block so their
+-- local variables don't count toward the file's top level: Lua allows 200 there.
+do
+
 -- /gnomes fonts: every built-in font the game accepts, each showing a sample line.
 local FONT_CANDIDATES = {
 	{ "Friz Quadrata (now: names, titles)", "Fonts\\FRIZQT__.TTF" },
@@ -2631,6 +2738,9 @@ function UI.FontPreview()
 	fontSheet:SetSize(460, y + 30)
 end
 
+end
+
+do
 ---------------------------------------------------------------------------
 -- Demo mode (/gnomes demo): a made-up company for store-page screenshots.
 --
@@ -2750,6 +2860,14 @@ local function buildDemoDB()
 	db.claims["demo-b3"] = { id = "demo-b3", claimer = DEMO_STAFF[1][1], t = now - 7200, guid = "",
 		victim = "Fizzlebang Copperpot", zone = "Hillsbrad Foothills" }
 	spy("demo-b4", DEMO_STAFF[4][1], "Nuttlebee Fizzlenob", "15g", 7 * 86400 + 3 * 3600, -3 * 3600)
+	db.faces = {
+		["Sprocketta Gearsworth"] = { class = "ROGUE", race = "Gnome", sex = 3, t = now,
+			sz = "Felwood", st = now - 20 * 60, sb = DEMO_STAFF[2][1] },
+		["Gearwhistle Spannerby"] = { class = "MAGE", race = "Gnome", sex = 2, t = now,
+			sz = "Hillsbrad Foothills", st = now - 3 * 3600, sb = DEMO_STAFF[1][1] },
+		["Fizzlebang Copperpot"] = { class = "WARRIOR", race = "Dwarf", sex = 2, t = now },
+		["Nuttlebee Fizzlenob"] = { class = "PRIEST", race = "Human", sex = 3, t = now },
+	}
 	return db
 end
 
@@ -2809,6 +2927,474 @@ function UI.Demo(on)
 		SG.print("Demo mode off: your real numbers are back.")
 	end
 end
+
+end
+
+do
+---------------------------------------------------------------------------
+-- Weekly memo: after each weekly reset, once, a short report on your last week.
+-- /gnomes memo shows it again. Never posted anywhere; it's yours.
+---------------------------------------------------------------------------
+
+local memo
+local MEMO_W = 320
+local MEMO_AWARDS = 3 -- commendations listed by name; any beyond that are counted
+local MEMO_PAY_ROWS = 8 -- salaries listed on the CEO's memo; the rest are on the Payroll page
+
+-- A small capitals caption over one of the memo's sections.
+local function memoCaption(text)
+	local c = ptext(memo, 9, "muted", "LEFT", NUM)
+	c:SetText(text)
+	return c
+end
+
+local function buildMemo()
+	memo = CreateFrame("Frame", "SmokingGnomesMemo", UIParent, "BackdropTemplate")
+	memo:SetSize(MEMO_W, 300)
+	memo:SetFrameStrata("DIALOG")
+	memo:SetPoint("CENTER", 0, 140)
+	memo:SetClampedToScreen(true)
+	memo:SetMovable(true)
+	memo:EnableMouse(true)
+	memo:RegisterForDrag("LeftButton")
+	memo:SetScript("OnDragStart", memo.StartMoving)
+	memo:SetScript("OnDragStop", memo.StopMovingOrSizing)
+	memo:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 2 })
+	memo:SetBackdropBorderColor(WOOD_EDGE[1], WOOD_EDGE[2], WOOD_EDGE[3], 1)
+	themed(function()
+		memo:SetBackdropColor(T.paper[1], T.paper[2], T.paper[3], 0.98)
+	end)
+	local trim = CreateFrame("Frame", nil, memo, "BackdropTemplate")
+	trim:SetPoint("TOPLEFT", 3, -3)
+	trim:SetPoint("BOTTOMRIGHT", -3, 3)
+	trim:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
+	trim:SetBackdropBorderColor(TRIM[1], TRIM[2], TRIM[3], 0.55)
+	tinsert(UISpecialFrames, "SmokingGnomesMemo") -- Escape closes it
+
+	local crest = makeCrest(memo, 34)
+	crest:SetPoint("TOPLEFT", 14, -12)
+	memo.title = ptext(memo, 16, "accent")
+	memo.title:SetPoint("TOPLEFT", 58, -14)
+	memo.title:SetText("WEEKLY MEMO")
+	memo.sub = ptext(memo, 10, "muted", "LEFT", NUM)
+	memo.sub:SetPoint("TOPLEFT", 58, -34)
+	local line = rule(memo, "hard")
+	line:SetPoint("TOPLEFT", 16, -56)
+	line:SetPoint("TOPRIGHT", -16, -56)
+
+	-- Last week in three numbers: gnomes, points, place.
+	local inner = MEMO_W - 32
+	local colW = inner / 3
+	memo.stats = {}
+	for i = 1, 3 do
+		local v = ptext(memo, 20, "ink", "CENTER", NUM)
+		v:SetPoint("TOP", memo, "TOPLEFT", 16 + (i - 0.5) * colW, -68)
+		local c = ptext(memo, 10, "muted", "CENTER", NUM)
+		c:SetPoint("TOP", v, "BOTTOM", 0, -3)
+		memo.stats[i] = { value = v, cap = c }
+		if i > 1 then
+			local sep = solid(memo, "BORDER")
+			sep:SetSize(1, 34)
+			sep:SetPoint("TOPLEFT", 16 + (i - 1) * colW, -68)
+			themed(function()
+				tint(sep, T.rule, T.soft)
+			end)
+		end
+	end
+	memo.detail = ptext(memo, 10, "muted", "CENTER", NUM)
+	memo.detail:SetPoint("TOP", memo, "TOP", 0, -110)
+
+	-- The sections below are placed in UI.ShowMemo; empty ones are left out.
+	memo.payCap = memoCaption("PAYDAY")
+	memo.pay = ptext(memo, 11, "ink", "LEFT")
+	memo.pay:SetWordWrap(true)
+	memo.pay:SetWidth(inner)
+
+	memo.eowCap = memoCaption("EMPLOYEE OF THE WEEK")
+	local eow = CreateFrame("Frame", nil, memo, "BackdropTemplate")
+	eow:SetSize(inner, 24)
+	eow:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
+	themed(function()
+		eow:SetBackdropColor(T.bandBg[1], T.bandBg[2], T.bandBg[3], T.bandBg[4])
+		eow:SetBackdropBorderColor(T.bandEdge[1], T.bandEdge[2], T.bandEdge[3], T.bandEdge[4])
+	end)
+	eow.star = eow:CreateTexture(nil, "ARTWORK")
+	eow.star:SetTexture(STAR_TEX)
+	eow.star:SetSize(14, 14)
+	eow.star:SetPoint("LEFT", 7, 0)
+	eow.name = ptext(eow, 12, "gold")
+	eow.name:SetPoint("LEFT", eow.star, "RIGHT", 6, 0)
+	eow.pts = ptext(eow, 10, "muted", "RIGHT", NUM)
+	eow.pts:SetPoint("RIGHT", -8, 0)
+	memo.eow = eow
+
+	-- New commendations: each with its icon in the gold ring, as on the Lab Log.
+	memo.awCap = memoCaption("NEW COMMENDATIONS")
+	memo.aw = {}
+	for i = 1, MEMO_AWARDS do
+		local r = CreateFrame("Frame", nil, memo)
+		r:SetSize(inner, 18)
+		r.ring = disc(r, 18, "ARTWORK", 0)
+		r.ring:SetPoint("LEFT")
+		r.ring:SetVertexColor(AWARD_RING[1], AWARD_RING[2], AWARD_RING[3], 1)
+		r.icon = r:CreateTexture(nil, "ARTWORK", nil, 2)
+		r.icon:SetSize(14, 14)
+		r.icon:SetPoint("CENTER", r.ring)
+		r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+		roundMask(r.icon, r)
+		r.name = ptext(r, 11, "accent")
+		r.name:SetPoint("LEFT", r.ring, "RIGHT", 7, 0)
+		memo.aw[i] = r
+	end
+	memo.awMore = ptext(memo, 10, "muted", "LEFT", NUM)
+
+	-- The CEO's pay list (name and amount per line, then a total); officers get a note.
+	memo.offCap = memoCaption("CEO TO-DO")
+	memo.payRows = {}
+	for i = 1, MEMO_PAY_ROWS + 2 do -- salaries, the bonus, the total
+		local nm = ptext(memo, 11, "ink", "LEFT")
+		local amt = ptext(memo, 11, "gold", "RIGHT", NUM)
+		memo.payRows[i] = { name = nm, amt = amt }
+	end
+	memo.payRule = rule(memo, "soft")
+	memo.off = ptext(memo, 11, "ink", "LEFT")
+	memo.off:SetWordWrap(true)
+	memo.off:SetWidth(inner)
+
+	memo.note = ptext(memo, 10, "muted", "LEFT", NUM)
+	memo.note:SetPoint("BOTTOMLEFT", 16, 16)
+	memo.note:SetText("Sample sent to the lab.")
+	memo.ok = pageButton(memo, "FILED", "accent")
+	memo.ok:SetPoint("BOTTOMRIGHT", -14, 12)
+	memo.ok:SetScript("OnClick", function()
+		memo:Hide()
+	end)
+	for _, fn in ipairs(themers) do -- paint the new parts in the current theme
+		fn()
+	end
+end
+
+-- Last week, for me: gnomes, points and place, payday, the week's winner, new commendations.
+local function memoData()
+	local cur = SG.weekId()
+	local last = cur - 7
+	local e = SG.me()
+	local d = { last = last, e = e, n = SG.lastWeekCount(e, cur), q = SG.lastWeekPoints(e, cur), hon = SG.lastWeekHonor(e, cur) }
+	local ranks = {}
+	for name, p in pairs(SG.db.players) do
+		local q, n = SG.lastWeekPoints(p, cur), SG.lastWeekCount(p, cur)
+		if q > 0 or n > 0 then
+			ranks[#ranks + 1] = { name = name, q = q, n = n }
+		end
+	end
+	table.sort(ranks, function(a, b)
+		if a.q ~= b.q then
+			return a.q > b.q
+		elseif a.n ~= b.n then
+			return a.n > b.n
+		end
+		return a.name < b.name
+	end)
+	d.of = #ranks
+	for i, r in ipairs(ranks) do
+		if r.name == SG.myName then
+			d.rank = i
+		end
+	end
+	local _, preview = ns.Payroll.ViewWeek()
+	d.payrollLater = preview and not SG.demo -- demo mode shows a real payday
+	local rows, total, percent = ns.Payroll.Compute(last, false)
+	d.percent = percent
+	for _, r in ipairs(rows) do
+		if r.name == SG.myName then
+			d.listed, d.pay, d.title = true, r.pay, r.title
+		end
+	end
+	d.paid = ns.Payroll.Record(last) ~= nil
+	d.payList = {} -- everyone owed a salary, biggest first
+	for _, r in ipairs(rows) do
+		if r.pay > 0 then
+			d.payList[#d.payList + 1] = r
+		end
+	end
+	d.winner, d.winnerPts = SG.lastWeekWinner()
+	-- The CEO pays everyone (demo mode previews that); officers are pointed to the guild bank.
+	if SG.demo or SG.isCEO(SG.myName) then
+		d.role = "ceo"
+	elseif SG.IsOfficer(SG.myName) == true then
+		d.role = "officer"
+	end
+	-- The Employee of the Week bonus for last week: amount (gold), winner, paid or not.
+	if d.winner and (SG.demo or last >= ns.Hall.FIRST_WEEK) then
+		local h = ns.Hall.Week(last)
+		d.bonus = h and h.prize or ns.Hall.Prize()
+		d.bonusTo = (h and not SG.isCEO(h.winner)) and h.winner or d.winner
+		d.bonusPaid = h and (h.paid or 0) == 1
+	end
+	local weekEnd = SG.now() + SG.secondsUntilReset() - 7 * 86400
+	d.got = {}
+	local at = (ns.Awards.Store().at) or {}
+	for id, t in pairs(at) do
+		if t >= weekEnd - 7 * 86400 and t < weekEnd then
+			local a = ns.Awards.Get(id)
+			if a then
+				d.got[#d.got + 1] = a
+			end
+		end
+	end
+	table.sort(d.got, function(a, b)
+		return a.id < b.id
+	end)
+	return d
+end
+
+-- The payday line: what last week paid, or plainly why it paid nothing.
+local function paydayText(d)
+	local gold, red = hex(T.gold), hex(T.red)
+	local none = ("|cff%sNo payday.|r "):format(red)
+	if d.payrollLater then
+		return "The first payday is for the week ending 2 Dec."
+	elseif SG.guildMaster and SG.sameName(SG.myName, SG.guildMaster) then
+		return "The CEO isn't on the payroll."
+	elseif d.listed and d.pay > 0 then
+		local s = ("|cff%s%s|r as %s."):format(gold, SG.money(d.pay), d.title)
+		if d.percent and d.percent < 100 then
+			s = s .. (" Cut to %d%% by the budget cap."):format(d.percent)
+		end
+		return s .. (d.paid and " Paid." or " An officer pays it by mail.")
+	elseif d.listed then
+		local now, nextTitle, need, nowPay, nextPay = SG.jobTitle(SG.myName, SG.honorCount(d.e))
+		if nowPay > 0 then
+			return none .. ("%s is an unpaid title. You've since made %s: %s a week from now on."):format(d.title, now, SG.money(nowPay))
+		elseif nextTitle then
+			return none .. ("%s is an unpaid title. %d more honorable gnome%s to %s (%s a week)."):format(
+				d.title, need, need == 1 and "" or "s", nextTitle, SG.money(nextPay or 0))
+		end
+		return none .. d.title .. " is an unpaid title."
+	elseif d.n > 0 then
+		return none .. "None of your gnomes were honorable (grey to you). No work, no pay."
+	end
+	return none .. "No gnomes harvested. No work, no pay."
+end
+
+-- The CEO's pay list for last week: { name, copper, isBonus } lines, notes (paid, nothing
+-- owed, more on the Payroll page) and the commands to type once it's paid.
+local function payList(d)
+	local acc = hex(T.accent)
+	local items, notes, cmds = {}, {}, {}
+	if not d.payrollLater then
+		if d.paid then
+			notes[#notes + 1] = ("Salaries: |cff%sPaid|r."):format(acc)
+		elseif #d.payList == 0 then
+			notes[#notes + 1] = "Salaries: nobody is owed one."
+		else
+			for i, r in ipairs(d.payList) do
+				if i <= MEMO_PAY_ROWS then
+					items[#items + 1] = { SG.shortName(r.name), r.pay }
+				end
+			end
+			if #d.payList > MEMO_PAY_ROWS then
+				notes[#notes + 1] = ("+%d more on the Payroll page (the gold coin)."):format(#d.payList - MEMO_PAY_ROWS)
+			end
+			cmds[#cmds + 1] = "/gnomes payroll paid"
+		end
+	end
+	if d.bonusPaid then
+		notes[#notes + 1] = ("Employee of the Week bonus: |cff%sPaid|r."):format(acc)
+	elseif d.bonus and d.bonus > 0 then
+		items[#items + 1] = { SG.shortName(d.bonusTo) .. "  (bonus)", d.bonus * 10000, true }
+		cmds[#cmds + 1] = "/gnomes paid"
+	elseif d.bonus then
+		notes[#notes + 1] = ("No Employee of the Week bonus set. |cff%s/gnomes prize 50|r sets one."):format(acc)
+	end
+	local total = 0 -- every salary owed (listed or not) plus the bonus
+	if not d.payrollLater and not d.paid then
+		for _, r in ipairs(d.payList) do
+			total = total + r.pay
+		end
+	end
+	for _, it in ipairs(items) do
+		if it[3] then
+			total = total + it[2]
+		end
+	end
+	if #cmds > 0 then
+		notes[#notes + 1] = ("Pay by mail, then type |cff%s%s|r."):format(acc, table.concat(cmds, "|r and |cff" .. acc))
+	end
+	return items, notes, total
+end
+
+function UI.ShowMemo()
+	if not memo then
+		buildMemo()
+	end
+	local d = memoData()
+	memo.sub:SetText(("To: %s  ·  Week ending %s"):format(SG.shortName(SG.myName), ns.Hall.WeekLabel(d.last)))
+	local inner = MEMO_W - 32
+
+	local st = memo.stats
+	st[1].value:SetText(d.n)
+	st[1].cap:SetText(d.n == 1 and "gnome" or "gnomes")
+	st[2].value:SetText(SG.points(d.q))
+	st[2].cap:SetText(d.q == 4 and "point" or "points")
+	st[3].value:SetText(d.n > 0 and d.rank and ("#" .. d.rank) or "-")
+	st[3].cap:SetText(d.n > 0 and d.rank and ("of " .. d.of) or "not ranked")
+	if d.n == 0 then
+		memo.detail:SetText("No gnomes harvested last week.")
+	elseif d.hon == d.n then
+		memo.detail:SetText(d.n == 1 and "Honorable." or ("All %d honorable."):format(d.n))
+	else
+		memo.detail:SetText(("%d of %d honorable."):format(d.hon, d.n))
+	end
+
+	local y = -134
+	local function caption(c)
+		c:ClearAllPoints()
+		c:SetPoint("TOPLEFT", 16, y)
+		c:Show()
+		y = y - 14
+	end
+
+	caption(memo.payCap)
+	memo.pay:SetText(paydayText(d))
+	memo.pay:ClearAllPoints()
+	memo.pay:SetPoint("TOPLEFT", 16, y)
+	y = y - math.ceil(memo.pay:GetStringHeight()) - 14
+
+	local eow = memo.eow
+	memo.eowCap:Hide()
+	eow:Hide()
+	if d.winner then
+		local mine = d.winner == SG.myName
+		memo.eowCap:SetText(mine and "EMPLOYEE OF THE WEEK  ·  THAT'S YOU" or "EMPLOYEE OF THE WEEK")
+		caption(memo.eowCap)
+		eow:ClearAllPoints()
+		eow:SetPoint("TOPLEFT", 16, y)
+		eow.pts:SetText(d.winnerPts .. " pts")
+		local room = inner - 27 - math.ceil(eow.pts:GetStringWidth()) - 16
+		local full = SG.shortName(d.winner)
+		fitText(eow.name, full, room)
+		if eow.name:IsTruncated() then
+			fitText(eow.name, full:match("^(%S+)") or full, room)
+		end
+		eow:Show()
+		y = y - 24 - 14
+	end
+
+	memo.awCap:Hide()
+	memo.awMore:Hide()
+	for i, r in ipairs(memo.aw) do
+		local a = d.got[i]
+		r:Hide()
+		if a then
+			if i == 1 then
+				caption(memo.awCap)
+			end
+			r.icon:SetTexture(a.icon)
+			r.name:SetText(a.name)
+			r:ClearAllPoints()
+			r:SetPoint("TOPLEFT", 16, y)
+			r:Show()
+			y = y - 22
+		end
+	end
+	if #d.got > MEMO_AWARDS then
+		memo.awMore:SetText(("+%d more on the Lab Log"):format(#d.got - MEMO_AWARDS))
+		memo.awMore:ClearAllPoints()
+		memo.awMore:SetPoint("TOPLEFT", 16, y - 1)
+		memo.awMore:Show()
+		y = y - 16
+	end
+	if #d.got > 0 then
+		y = y - 6
+	end
+
+	-- The CEO: who to pay. Officers: the CEO pays, so they're pointed to the guild bank.
+	memo.offCap:Hide()
+	memo.off:Hide()
+	memo.payRule:Hide()
+	for _, pr in ipairs(memo.payRows) do
+		pr.name:Hide()
+		pr.amt:Hide()
+	end
+	local notes
+	if d.role == "ceo" then
+		local items, total
+		items, notes, total = payList(d)
+		if #items > 0 or #notes > 0 then
+			memo.offCap:SetText("CEO TO-DO  ·  WHO TO PAY")
+			caption(memo.offCap)
+			local function payRow(i, label, copper, role)
+				local pr = memo.payRows[i]
+				ink(pr.name, role)
+				fitText(pr.name, label, inner - 70)
+				pr.amt:SetText(SG.money(copper))
+				pr.name:ClearAllPoints()
+				pr.name:SetPoint("TOPLEFT", 16, y)
+				pr.amt:ClearAllPoints()
+				pr.amt:SetPoint("TOPRIGHT", -16, y)
+				pr.name:Show()
+				pr.amt:Show()
+				y = y - 16
+			end
+			for i, it in ipairs(items) do
+				payRow(i, it[1], it[2], it[3] and "gold" or "ink")
+			end
+			if #items > 0 then
+				memo.payRule:ClearAllPoints()
+				memo.payRule:SetPoint("TOPLEFT", 16, y - 1)
+				memo.payRule:SetPoint("TOPRIGHT", -16, y - 1)
+				memo.payRule:Show()
+				y = y - 6
+				payRow(#items + 1, "Total", total, "muted")
+				y = y - 4
+			end
+		end
+	elseif d.role == "officer" and ((not d.payrollLater and not d.paid and #d.payList > 0)
+		or (d.bonus and d.bonus > 0 and not d.bonusPaid)) then
+		memo.offCap:SetText("FOR OFFICERS")
+		caption(memo.offCap)
+		notes = { ns.Payroll.OFFICER_NOTE }
+	end
+	if notes and #notes > 0 then
+		memo.off:SetText(table.concat(notes, "\n"))
+		memo.off:ClearAllPoints()
+		memo.off:SetPoint("TOPLEFT", 16, y)
+		memo.off:Show()
+		y = y - math.ceil(memo.off:GetStringHeight()) - 14
+	elseif memo.offCap:IsShown() then
+		y = y - 10
+	end
+
+	memo:SetHeight(40 - y)
+	memo:Show()
+end
+
+-- Once per fresh week, shortly after logging in: the memo, if the company did anything
+-- last week. Never in demo mode; in combat it waits until you're out.
+function UI.CheckMemo()
+	if SG.demo or not SG.db then
+		return
+	end
+	local s = SG.db.settings
+	local cur = SG.weekId()
+	if s.memoWeek == cur then
+		return
+	end
+	if InCombatLockdown() then
+		C_Timer.After(15, UI.CheckMemo)
+		return
+	end
+	for _, p in pairs(SG.db.players) do
+		if SG.lastWeekCount(p, cur) > 0 then
+			s.memoWeek = cur
+			UI.ShowMemo()
+			return
+		end
+	end
+end
+
+end -- (the self-contained sections above keep their locals out of the file's top level)
 
 function UI.Toggle()
 	if not frame then
@@ -3193,6 +3779,8 @@ function UI.ToggleMinimap()
 end
 
 function UI.Init()
+	C_Timer.After(25, UI.CheckMemo) -- after the first sync
+	C_Timer.After(120, UI.CheckMemo) -- once more, for last week's numbers that came in late
 	local s = SG.db.settings
 	-- A bit bigger by default: 105% (once; a bigger size someone chose stays). 115% from
 	-- an earlier test build was too big, so that one steps down.

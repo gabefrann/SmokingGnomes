@@ -21,6 +21,7 @@ local KEEP = 30 * 86400          -- how long individual kill records are stored
 local RELAY_DEFAULT = 7 * 86400  -- how far back to relay to someone whose last login is unknown
 local RELAY_SLACK = 3600         -- relay a little before their last login, to cover gaps
 local FRESH = 120                -- a guildmate's kill this recent can show a popup
+local MATE_GAP = 60              -- at most one guildmate popup this often; the rest are counted
 
 local FIELDS = { "id", "killer", "t", "victim", "vrealm", "zone", "map", "x", "y" }
 local OLD_FIELD_COUNT = 6 -- before 0.22: no map or position
@@ -157,19 +158,38 @@ function Ledger.Position()
 	return map, x, y
 end
 
--- Zones by company gnome kills: { zone, n, month } sorted by this month's kills, then
--- all-time. "Month" = the 30 days of kill records every client keeps.
+-- Zones by company gnome kills: { zone, n, month, hx, hy, hn } sorted by this month's
+-- kills, then all-time. "Month" = the 30 days of kill records every client keeps.
+-- hx, hy: this month's hot spot in the zone (the average spot of kills that recorded
+-- one, on the map most of them were on, 0-1); hn: how many kills it's based on.
 function Ledger.Zones()
-	local month = {}
+	local month, spots = {}, {}
 	local now = SG.now()
 	for _, k in pairs(SG.db.kills) do
 		if k.zone and k.zone ~= "" and now - k.t <= KEEP then
 			month[k.zone] = (month[k.zone] or 0) + 1
+			local map, x, y = tonumber(k.map), tonumber(k.x), tonumber(k.y)
+			if map and x and y then
+				spots[k.zone] = spots[k.zone] or {}
+				local s = spots[k.zone][map] or { sx = 0, sy = 0, n = 0 }
+				s.sx, s.sy, s.n = s.sx + x, s.sy + y, s.n + 1
+				spots[k.zone][map] = s
+			end
 		end
 	end
 	local list = {}
 	for zone, z in pairs(SG.db.zones) do
-		list[#list + 1] = { zone = zone, n = z.n, month = month[zone] or 0, last = z.last, lastBy = z.lastBy }
+		local row = { zone = zone, n = z.n, month = month[zone] or 0, last = z.last, lastBy = z.lastBy }
+		local best
+		for _, s in pairs(spots[zone] or {}) do
+			if not best or s.n > best.n then
+				best = s
+			end
+		end
+		if best then
+			row.hx, row.hy, row.hn = best.sx / best.n, best.sy / best.n, best.n
+		end
+		list[#list + 1] = row
 	end
 	table.sort(list, function(a, b)
 		if a.month ~= b.month then
@@ -202,8 +222,46 @@ function Ledger.Record(victim, realm, zone)
 	k.raw = encode(k)
 	k.sig = SG.sign("K", k.raw)
 	if add(k) then
-		ns.Sync.Enqueue("kill", k.id, false, true)
+		ns.Sync.Enqueue("kill", k.id, true, true) -- ahead of any relay: guildmates' popups are only useful now
 	end
+end
+
+-- Guildmates' kills (an opt-in popup): one popup a minute at most, however big the guild.
+-- Kills in between are held, and the next popup shows the latest one plus a count.
+local mates = { cooling = false, held = nil, count = 0 }
+
+local function matePopup(k, extra)
+	if not SG.db.settings.guildHarvests then
+		return
+	end
+	local notes = {}
+	if k.zone and k.zone ~= "" then
+		notes[#notes + 1] = "In " .. k.zone .. "."
+	end
+	notes[#notes + 1] = extra > 0 and ("Plus %d more by the company."):format(extra) or "Sample sent to the lab."
+	ns.UI.Notice("Gnome harvested", "green", ("%s smoked %s"):format(SG.shortName(k.killer), k.victim), table.concat(notes, " "))
+end
+
+local function mateCooldown()
+	C_Timer.After(MATE_GAP, function()
+		if mates.count > 0 then
+			matePopup(mates.held, mates.count - 1)
+			mates.held, mates.count = nil, 0
+			mateCooldown() -- that popup starts another quiet minute
+		else
+			mates.cooling = false
+		end
+	end)
+end
+
+local function mateKill(k)
+	if mates.cooling then
+		mates.held, mates.count = k, mates.count + 1
+		return
+	end
+	mates.cooling = true
+	matePopup(k, 0)
+	mateCooldown()
 end
 
 function Ledger.Receive(raw, sig)
@@ -220,9 +278,7 @@ function Ledger.Receive(raw, sig)
 		end
 		-- A guildmate's kill made just now (not old ones relayed at login): an optional popup.
 		if not mine and SG.db.settings.guildHarvests and SG.now() - k.t < FRESH then
-			local where = (k.zone and k.zone ~= "") and k.zone or nil
-			ns.UI.Notice("Gnome harvested", "green", ("%s smoked %s"):format(SG.shortName(k.killer), k.victim),
-				where and ("In " .. where .. ". Sample sent to the lab.") or "Sample sent to the lab.")
+			mateKill(k)
 		end
 		ns.UI.Refresh()
 	end

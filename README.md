@@ -34,19 +34,25 @@ Your title shows on the Production Report, and in your tooltip to every guildmat
 ## Payroll
 - **No work, no pay:** your salary is owed only for a week in which you harvested at least one honorable gnome. Inactive members cost nothing.
 - After each weekly reset, the **Payroll** view lists last week's salaries: click the gold coin at the top of the window, or type `/gnomes payroll`. Everyone can see it.
-- Officers pay by hand (mail), then type `/gnomes payroll paid`. Everyone on that payroll gets a popup. Nothing is posted in guild chat.
+- **The CEO (guild master) pays everyone**, by mail, then types `/gnomes payroll paid`. Everyone on that payroll gets a popup. Nothing is posted in guild chat. For now only the CEO can mark pay done, so nobody gets paid twice; officers who want to chip in deposit gold in the guild bank.
+- The CEO's weekly memo lists **who to pay**: each employee owed a salary with the amount, the Employee of the Week bonus, the total, and the commands to type afterwards. Officers' memos point them to the guild bank instead.
+- The CEO is never on the payroll and can't be Employee of the Week.
 - **Budget cap:** `/gnomes payroll cap 25` limits the payroll to 25g a week. Above that, every salary is cut by the same share and the Payroll view says so. `0` removes the cap.
 - The first payroll is for the week ending 2 December 2026. Until then, the Payroll view previews the current week.
 
-Last week's top harvester is **Employee of the Week** for the following week. They get a star on the board and a line in their tooltip.
+Last week's top harvester (not counting the CEO) is **Employee of the Week** for the following week. They get a star on the board and a line in their tooltip.
+
+## Weekly memo
+- The first time you log in after each weekly reset, a short memo pops up once: your gnomes and points last week, your place, your payday (or, if there wasn't one, why not), the Employee of the Week and any new Commendations. `/gnomes memo` shows it again. It's only shown to you; nothing is posted. It waits until you're out of combat, and skips weeks in which nobody harvested anything.
 
 ## Employee of the Week bonus
 - After each weekly reset, the addon of the first guild master or officer online names last week's top scorer **Employee of the Week** and posts it in guild chat (one line a week).
-- **Bonus:** officers set the weekly gold bonus with `/gnomes prize 50` (0 for none). It applies to the next winner, and to the latest one still unpaid. Pay it by hand, then type `/gnomes paid`: guild chat gets a thank-you.
-- Starts with the week ending 2 December 2026. Only the guild master and officers (the top two ranks) can name winners or mark bonuses paid; everyone's addon checks that against the guild roster. Every week's winner is kept, for a Hall of Fame later.
+- **Bonus:** officers set the weekly gold bonus with `/gnomes prize 50` (0 for none). It applies to the next winner, and to the latest one still unpaid. The CEO pays it by mail, then types `/gnomes paid`: guild chat gets a thank-you.
+- Starts with the week ending 2 December 2026. Only the guild master and officers (the top two ranks) can name winners or set the bonus, and only the CEO can mark it paid; everyone's addon checks that against the guild roster. Every week's winner is kept, for a Hall of Fame later.
 
 ## Guildmates' kills
 - Off by default. Switch on **Guildmates' kills** in Settings to get a popup when a guildmate running the addon harvests a gnome ("Lih Zaddi smoked Fizzwick, in Felwood"). Nothing is posted in guild chat.
+- At most one of these popups a minute, however big the guild gets. Kills in between are counted, and the next popup shows the latest one with "Plus 3 more by the company". Your own kills always get their popup.
 
 ## Corporate Spies (bounties)
 - **Who can post:** the guild master and the rank directly below (guild rank index 0 and 1). To change this, edit `OFFICER_RANK` at the top of `Bounty.lua`.
@@ -56,6 +62,8 @@ Last week's top harvester is **Employee of the Week** for the following week. Th
 - **Rewards:** the officer pays these by hand. The addon only records who earned what.
 - **The list:** withdrawn reports disappear straight away, expired ones after a day, and eliminated spies stay on the tab as trophies until the weekly reset.
 - **Expiry:** reports expire after 7 days. The officer who reported a spy can withdraw it with shift + right-click on the Spies tab, or `/gnomes spy cancel Fizzwick`.
+- **Portraits:** a spy shows their race icon (or class icon) once anyone in the guild running the addon has seen them up close (target, mouseover or nameplate). Reporting your current target includes their look straight away. The addon remembers enemy players it has seen for 30 days. Guildmates who were offline get the portrait with the case when they next log in.
+- **Last seen:** once anyone running the addon spots a reported spy, the case says where and when ("Seen in Felwood, 20m ago"). Sightings go to the guild every 5 minutes at most per spy.
 - **What everyone sees:** a popup when a spy is reported or eliminated, a red "Corporate spy" line when hovering them in the world, and "Spies eliminated" in each player's tooltip on the board.
 - Notices and claims are signed and relayed the same way as kill counts, so people who were offline still get them.
 
@@ -114,7 +122,7 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 ## Rules
 - **Gnome:** your killing blow (or your pet's) on a player whose race is Gnome.
 - **Assist:** a gnome killed by someone in your party or raid, or a gnome that dies near you while you're awarded honor for it (you helped, even if the killer isn't grouped with you). Assists score no points and are used only to break ties.
-- **PvP tab:** every Alliance player you (or your pet) kill in the open world, gnome or not, this week and lifetime. It's for general PvP stats; points, titles and Employee of the Week still come from gnomes only. Counting starts from version 0.17; earlier kills there are only your gnomes. Its **Zones** switch shows the hunting grounds: zones ranked by company gnome kills this month and all time (counted from 0.22). From 0.22 every harvest also records where on the map it happened.
+- **PvP tab:** every Alliance player you (or your pet) kill in the open world, gnome or not, this week and lifetime. It's for general PvP stats; points, titles and Employee of the Week still come from gnomes only. Counting starts from version 0.17; earlier kills there are only your gnomes. Its **Zones** switch shows the hunting grounds: zones ranked by company gnome kills this month and all time (counted from 0.22). Hover a zone for this month's hot spot, in map coordinates. From 0.22 every harvest also records where on the map it happened.
 - **World PvP only:** kills in battlegrounds and arenas don't count.
 - **Weekly points:** the Production Report's "This week" view ranks by points. Each gnome scores by its level against yours, so a fair fight is worth the same at level 20 as at 60:
 
@@ -131,7 +139,8 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 ## How sync works
 - Numbers travel over the hidden guild addon channel. Nothing appears in guild chat.
 - After a kill, your addon sends your numbers to everyone online.
-- When someone logs in, the players online pass along everything they know, including kills made while that person was offline. Hover a name to see whether you heard from them directly or "through guildmates".
+- When someone logs in, the players online pass along what changed while that person was offline, including the kills they missed. The first login of each week gets everyone's numbers in full, which mends anything a dropped message left out. Hover a name to see whether you heard from them directly or "through guildmates".
+- New kills go ahead of anything else waiting to be sent, so guildmates hear about them within seconds even in a big guild.
 - If you reinstall or move to a new PC, the guild sends your numbers back to you within about a minute of logging in.
 
 ## Anti-tamper
@@ -151,13 +160,14 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 | `/gnomes points` | How weekly points work |
 | `/gnomes standings` | Show the login message again: this week's top 3, your place, and the Employee of the Week (it appears by itself about 30 seconds after you log in; switch it off in Settings) |
 | `/gnomes prize <gold>` | Officers: set the weekly bonus (0 for none) |
-| `/gnomes paid` | Officers: mark the latest bonus as paid |
+| `/gnomes paid` | CEO: mark the latest bonus as paid |
 | `/gnomes welcome` | Show the short how-it-works page again (it opens by itself the first time) |
 | `/gnomes commendations` | Open the Lab Log on your commendations |
+| `/gnomes memo` | Show last week's memo again |
 | `/gnomes demo` | Fill the window with a made-up company for screenshots. Nothing is saved or sent; it ends on `/gnomes demo`, closing the window or combat |
 | `/gnomes ranks` | Every job title, the honorable gnomes it takes and its weekly salary, with your place marked |
 | `/gnomes payroll` | Open the Payroll view: last week's salaries |
-| `/gnomes payroll paid` | Officers: mark last week's payroll as paid |
+| `/gnomes payroll paid` | CEO: mark last week's payroll as paid |
 | `/gnomes payroll cap <gold>` | Officers: weekly payroll budget (0 for no cap) |
 | `/gnomes spies` | List suspected corporate spies in chat |
 | `/gnomes spy <name> [reward]` | Officers: report a corporate spy (leave the name out to use your target) |

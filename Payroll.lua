@@ -149,10 +149,13 @@ function Payroll.Message(key)
 	return ("P|%d|%s|%s"):format(SG.VERSION, raw, SG.sign("P", raw))
 end
 
-function Payroll.RelayList()
+-- Every paid week, or only weeks from `fromWeek` on.
+function Payroll.RelayList(fromWeek)
 	local out = {}
 	for week in pairs(db()) do
-		out[#out + 1] = { "payroll", tostring(week) }
+		if not fromWeek or week >= fromWeek then
+			out[#out + 1] = { "payroll", tostring(week) }
+		end
 	end
 	return out
 end
@@ -196,10 +199,13 @@ end
 -- Officer commands
 ---------------------------------------------------------------------------
 
+-- For now only the guild master (CEO) pays, so nobody is ever paid twice.
+Payroll.OFFICER_NOTE = "The CEO pays salaries and bonuses, so nobody gets paid twice. To chip in, deposit gold in the guild bank."
+
 -- /gnomes payroll paid: last week's payroll has been paid out.
 function Payroll.MarkPaid()
-	if SG.IsOfficer(SG.myName) ~= true then
-		return false, "Only the guild master and officers can mark the payroll paid."
+	if not SG.isCEO(SG.myName) then
+		return false, SG.IsOfficer(SG.myName) == true and Payroll.OFFICER_NOTE or "Only the CEO can mark the payroll paid."
 	end
 	local week, preview = Payroll.ViewWeek()
 	if preview then

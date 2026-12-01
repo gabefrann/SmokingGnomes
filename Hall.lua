@@ -33,6 +33,13 @@ local function db()
 	return SG.db.hall
 end
 
+Hall.FIRST_WEEK = START_WEEK
+
+-- One week's record (winner, bonus, paid), or nil if nobody has been named yet.
+function Hall.Week(week)
+	return db()[week]
+end
+
 ---------------------------------------------------------------------------
 -- Records
 ---------------------------------------------------------------------------
@@ -101,10 +108,11 @@ function Hall.Message(key)
 	return ("W|%d|%s|%s"):format(SG.VERSION, raw, SG.sign("W", raw))
 end
 
-function Hall.RelayList()
+-- Every week's record, or only weeks from `fromWeek` on.
+function Hall.RelayList(fromWeek)
 	local out = {}
 	for week, h in pairs(db()) do
-		if not h.test then
+		if not h.test and (not fromWeek or week >= fromWeek) then
 			out[#out + 1] = { "fame", tostring(week) }
 		end
 	end
@@ -154,6 +162,55 @@ end
 -- The date a week ended ("2 Dec").
 function Hall.WeekLabel(week)
 	return (date("!%d %b", week * 86400):gsub("^0", ""))
+end
+
+-- Employee of the Month: the most Employee of the Week titles among the weeks that ended
+-- in a calendar month; ties go to the most points over those weeks, then most gnomes.
+-- Worked out from the weekly records every client already has: nothing new is sent.
+-- Not shown anywhere yet: it arrives once December's weeks are in (planned for January).
+function Hall.MonthOf(week)
+	return date("!%Y-%m", week * 86400)
+end
+
+function Hall.MonthLabel(key)
+	local y, m = tostring(key):match("^(%d+)%-(%d+)$")
+	if not y then
+		return tostring(key)
+	end
+	return date("%B", time({ year = tonumber(y), month = tonumber(m), day = 15, hour = 12 }))
+end
+
+function Hall.MonthWinner(key)
+	local tally, best = {}, nil
+	for week, h in pairs(db()) do
+		local w = tonumber(week)
+		if w and Hall.MonthOf(w) == key and h.winner and h.winner ~= "" then
+			local t = tally[h.winner] or { name = h.winner, wins = 0, pts = 0, n = 0 }
+			t.wins, t.pts, t.n = t.wins + 1, t.pts + (h.pts or 0), t.n + (h.n or 0)
+			tally[h.winner] = t
+		end
+	end
+	for _, t in pairs(tally) do
+		if not best or t.wins > best.wins or (t.wins == best.wins and (t.pts > best.pts
+			or (t.pts == best.pts and (t.n > best.n or (t.n == best.n and t.name < best.name))))) then
+			best = t
+		end
+	end
+	return best
+end
+
+-- The month that ended most recently, and its Employee of the Month (or nil). A month has
+-- ended once the current week ends in a later month; it stays "last month" until the
+-- next one ends.
+function Hall.LastMonth()
+	local cur = SG.weekId()
+	local now = Hall.MonthOf(cur)
+	local w = cur - 7
+	while Hall.MonthOf(w) == now do
+		w = w - 7
+	end
+	local key = Hall.MonthOf(w)
+	return key, Hall.MonthWinner(key)
 end
 
 function Hall.Prize()
@@ -210,10 +267,23 @@ function Hall.Check()
 		return -- demo mode shows a made-up company; never announce from it
 	end
 	local week = SG.weekId() - 7
-	if week < START_WEEK or db()[week] or SG.IsOfficer(SG.myName) ~= true then
+	-- Wait for the roster: until the guild master is known, they could be picked by mistake.
+	if week < START_WEEK or SG.IsOfficer(SG.myName) ~= true or not SG.guildMaster then
 		return
 	end
 	local winner, _, pts, n = SG.lastWeekWinner()
+	local old = db()[week]
+	if old then
+		-- An older version may have named the guild master. While unpaid, give it to the
+		-- top employee instead (quietly: guild chat already had its one line this week).
+		if SG.isCEO(old.winner) and (old.paid or 0) == 0 and winner and (pts or 0) > 0 then
+			old.winner, old.pts, old.n, old.by = winner, pts, n, SG.myName
+			old.u = math.max(SG.now(), (old.u or 0) + 1)
+			share(old)
+			SG.print(("Employee of the Week corrected to %s: the CEO isn't eligible."):format(SG.shortName(winner)))
+		end
+		return
+	end
 	if not winner or (pts or 0) <= 0 then
 		return
 	end
@@ -263,8 +333,9 @@ end
 
 -- /gnomes paid: marks the latest unpaid prize as paid and thanks the winner in guild chat.
 function Hall.MarkPaid()
-	if SG.IsOfficer(SG.myName) ~= true then
-		return false, "Only the guild master and officers can mark the bonus paid."
+	if not SG.isCEO(SG.myName) then
+		return false, SG.IsOfficer(SG.myName) == true and ns.Payroll.OFFICER_NOTE
+			or "Only the CEO pays the Employee of the Week bonus."
 	end
 	local h = unpaid()
 	if not h then

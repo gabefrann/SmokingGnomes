@@ -1028,10 +1028,19 @@ end
 
 -- Most points last week (gnomes break a tie). Returns the name, their points as text,
 -- their points in quarters and their gnome count.
+-- The guild master (CEO): runs the company and pays it, so is never paid or Employee of the Week.
+function SG.isCEO(name)
+	return name ~= nil and SG.guildMaster ~= nil and SG.sameName(name, SG.guildMaster)
+end
+
+-- Last week's top scorer among the employees (the CEO doesn't count).
 function SG.lastWeekWinner()
 	local cur, best, bestP, bestN = SG.weekId(), nil, 0, 0
 	for name, e in pairs(SG.db.players) do
 		local p, n = SG.lastWeekPoints(e, cur), SG.lastWeekCount(e, cur)
+		if SG.isCEO(name) then
+			p = 0
+		end
 		if p > bestP or (p == bestP and p > 0 and (n > bestN or (n == bestN and best and name < best))) then
 			best, bestP, bestN = name, p, n
 		end
@@ -1222,12 +1231,12 @@ local HELP = {
 	"/gnomes board  this week's top 10 in chat",
 	"/gnomes standings  the login message: top 3 and Employee of the Week",
 	"/gnomes prize <gold>  officers: the weekly Employee of the Week bonus (0 for none)",
-	"/gnomes paid  officers: mark the latest bonus as paid (thanks them in guild chat)",
+	"/gnomes paid  CEO: mark the latest bonus as paid (thanks them in guild chat)",
 	"/gnomes ranks  every job title, the gnomes it takes and its weekly salary",
 	"/gnomes commendations  your commendations and how close you are to the next ones",
 	"/gnomes welcome  the short how-it-works page again",
 	"/gnomes payroll  last week's salaries: who earned what (open to everyone)",
-	"/gnomes payroll paid  officers: mark last week's payroll as paid (employees get a popup)",
+	"/gnomes payroll paid  CEO: mark last week's payroll as paid (employees get a popup)",
 	"/gnomes payroll cap <gold>  officers: the most payroll may cost in a week (0 for no cap)",
 	"/gnomes spies  list suspected corporate spies",
 	"/gnomes spy <name> [reward]  officers: report a corporate spy (or target the player)",
@@ -1459,6 +1468,8 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		ns.UI.FontPreview()
 	elseif cmd == "welcome" then
 		ns.UI.ShowView("welcome", true)
+	elseif cmd == "memo" then
+		ns.UI.ShowMemo()
 	elseif cmd == "demo" then
 		ns.UI.Demo()
 	elseif cmd == "ranks" or cmd == "titles" or cmd == "ladder" then

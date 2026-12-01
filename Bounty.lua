@@ -207,6 +207,9 @@ function Bounty.RelayList()
 		local at = closedAt(b, state, c)
 		if not at then
 			out[#out + 1] = { "bounty", id }
+			if b.target and Bounty.Face(b.target) then
+				out[#out + 1] = { "face", b.target } -- the spy's portrait, for whoever just logged in
+			end
 		elseif now - at < RELAY_CLOSED then
 			closed[#closed + 1] = { "bounty", id }
 		end
@@ -330,6 +333,12 @@ function Bounty.Post(target, reward)
 	end
 	SG.db.bounties[b.id] = b
 	ns.Sync.Enqueue("bounty", b.id, true, true)
+	local tn = SG.unitFullName("target")
+	if tn and SG.sameName(tn, target) then
+		Bounty.NoteUnit("target") -- the spy's class and race go out with the report
+	elseif Bounty.Face(target) then
+		Bounty.ShareFace(target) -- seen before: share what we know
+	end
 	ns.UI.Notice("Corporate spy: " .. target, "red", "Reward: " .. reward, "Reported to the guild. Zero tolerance: it's on sight.")
 	ns.UI.Refresh()
 	return true
@@ -414,6 +423,9 @@ function Bounty.Receive(raw, sig, sender)
 				"Reported by " .. SG.shortName(b.poster) .. ". It's on sight.")
 			SG.print(("Corporate spy reported: %s. Reward: %s. Reported by %s. It's on sight."):format(b.target, b.reward, SG.shortName(b.poster)))
 		end
+		if Bounty.Face(b.target) then
+			Bounty.ShareFace(b.target) -- I've seen this one before: the guild gets their portrait
+		end
 	elseif b.status == "cancelled" and old and old.status == "open" and fresh then
 		SG.print(("The spy report on %s was withdrawn."):format(b.target))
 	end
@@ -457,8 +469,211 @@ end
 -- Load: verify stored records, drop old ones, tell the player what's open.
 ---------------------------------------------------------------------------
 
+---------------------------------------------------------------------------
+-- Faces: the class and race of enemy players, for spy portraits.
+--
+-- The game only describes a player while they're near you (target, mouseover,
+-- nameplate), and a spy report holds just the name. So every enemy player the addon
+-- sees is remembered (kept 30 days), and anyone who sees a reported spy shares their
+-- look, and where and when they saw them, with the guild (every 5 minutes at most):
+--   E|version|name|class|race|sex|zone|seenAt|seenBy   (not signed: it's only a portrait
+--   and a "last seen" line)
+-- Older versions ignore E messages.
+---------------------------------------------------------------------------
+
+local FACE_KEEP = 30 * 86400
+local SEEN_SHARE_EVERY = 300 -- a spy's whereabouts go to the guild at most this often
+local faceShared = {} -- name -> true once shared (or heard) this session
+local seenShared = {} -- name -> GetTime() of the last sighting shared or heard
+
+local function faces()
+	SG.db.faces = SG.db.faces or {}
+	return SG.db.faces
+end
+
+local function plainValue(v)
+	if v == nil or SG.secret(v) then
+		return nil
+	end
+	return v
+end
+
+-- The stored record for a name (the game may spell it differently), and its key.
+local function findFace(name)
+	if not name or name == "" then
+		return nil
+	end
+	local all = faces()
+	if all[name] then
+		return all[name], name
+	end
+	for key, v in pairs(all) do
+		if SG.sameName(key, name) then
+			return v, key
+		end
+	end
+end
+
+-- Class file ("ROGUE"), race file ("Gnome", "NightElf") and sex (2 male, 3 female), or nil.
+function Bounty.Face(name)
+	local f = findFace(name)
+	if f then
+		return f.class, f.race, f.sex
+	end
+end
+
+-- Where a spy was last seen: zone, time and the guildmate who saw them; or nil.
+function Bounty.LastSeen(name)
+	local f = findFace(name)
+	if f and f.st then
+		return f.sz, f.st, f.sb
+	end
+end
+
+-- Sync version of a face record: a newer sighting replaces an older one.
+function Bounty.FaceVersion(name)
+	local f = findFace(name)
+	return f and f.st or 1
+end
+
+-- Returns true when this is newer than the sighting we had.
+local function noteSighting(name, zone, t, by)
+	if not name or not t then
+		return false
+	end
+	local f, key = findFace(name)
+	if f and f.st and f.st >= t then
+		return false
+	end
+	f = f or {}
+	f.sz, f.st, f.sb = zone, t, by
+	f.t = math.max(f.t or 0, t)
+	faces()[key or name] = f
+	return true
+end
+
+-- Returns true when this changed what we knew.
+local function noteFace(name, class, race, sex)
+	if not name or (not class and not race) then
+		return false
+	end
+	local all = faces()
+	local f = all[name] or {}
+	local changed = (class and f.class ~= class) or (race and f.race ~= race) or (sex and f.sex ~= sex) or false
+	f.class, f.race, f.sex, f.t = class or f.class, race or f.race, sex or f.sex, SG.now()
+	all[name] = f
+	return changed and true or false
+end
+
+function Bounty.FaceMessage(name)
+	local f = findFace(name)
+	if not f or (not f.class and not f.race) then
+		return nil
+	end
+	return ("E|%d|%s|%s|%s|%d|%s|%d|%s"):format(SG.VERSION, name, f.class or "", f.race or "", f.sex or 0,
+		(tostring(f.sz or ""):gsub("|", "")), f.st or 0, (tostring(f.sb or ""):gsub("|", "")))
+end
+
+function Bounty.ShareFace(name)
+	if faceShared[name] then
+		return
+	end
+	faceShared[name] = true
+	ns.Sync.Enqueue("face", name)
+end
+
+-- An enemy player near me: remember their look; share it if they're a reported spy.
+function Bounty.NoteUnit(unit)
+	local okP, isPlayer = pcall(UnitIsPlayer, unit)
+	if not okP or plainValue(isPlayer) ~= true then
+		return
+	end
+	local okE, enemy = pcall(UnitIsEnemy, "player", unit)
+	if not okE or plainValue(enemy) ~= true then
+		return
+	end
+	local name = SG.unitFullName(unit)
+	if not name then
+		return
+	end
+	local okC, _, class = pcall(UnitClass, unit)
+	local okR, _, race = pcall(UnitRace, unit)
+	local okS, sex = pcall(UnitSex, unit)
+	local changed = noteFace(name, okC and SG.str(class) or nil, okR and SG.str(race) or nil, okS and SG.num(sex) or nil)
+	if findOpen(name) then
+		-- A reported spy: note where, and tell the guild (every few minutes at most).
+		local _, before = Bounty.LastSeen(name)
+		local okZ, zone = pcall(GetZoneText)
+		noteSighting(name, okZ and SG.str(zone) or nil, SG.now(), SG.myName)
+		local shared = seenShared[name]
+		if not shared or GetTime() - shared > SEEN_SHARE_EVERY then
+			seenShared[name], faceShared[name] = GetTime(), true
+			ns.Sync.Enqueue("face", name)
+		end
+		if changed or not before or SG.now() - before > 60 then
+			ns.UI.Refresh()
+		end
+	end
+end
+
+-- A guildmate's E message: a spy's look, and (from 0.23) where and when they were seen.
+function Bounty.ReceiveFace(name, class, race, sex, zone, seenAt, seenBy)
+	if type(name) ~= "string" or #name < 2 or #name > 40 then
+		return
+	end
+	class = class and class:match("^%u+$") or nil
+	race = race and race:match("^%a+$") or nil
+	sex = tonumber(sex)
+	if sex ~= 2 and sex ~= 3 then
+		sex = nil
+	end
+	faceShared[name] = true -- someone already told the guild
+	local changed = noteFace(name, class, race, sex)
+	seenAt = tonumber(seenAt)
+	if seenAt and seenAt > SG.now() - FACE_KEEP and seenAt < SG.now() + 300 then
+		zone = type(zone) == "string" and zone ~= "" and #zone <= 48 and zone or nil
+		seenBy = type(seenBy) == "string" and seenBy ~= "" and #seenBy <= 48 and seenBy or nil
+		if noteSighting(name, zone, math.min(seenAt, SG.now()), seenBy) then
+			if SG.now() - seenAt < SEEN_SHARE_EVERY then
+				seenShared[name] = GetTime() -- a fresh sighting: the guild already knows where
+			end
+			changed = true
+		end
+	end
+	if changed and findOpen(name) then
+		ns.UI.Refresh()
+	end
+end
+
+local faceWatcher
+local function watchFaces()
+	if faceWatcher then
+		return
+	end
+	faceWatcher = CreateFrame("Frame")
+	faceWatcher:RegisterEvent("PLAYER_TARGET_CHANGED")
+	faceWatcher:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+	faceWatcher:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+	faceWatcher:SetScript("OnEvent", function(_, event, unit)
+		if event == "PLAYER_TARGET_CHANGED" then
+			Bounty.NoteUnit("target")
+		elseif event == "UPDATE_MOUSEOVER_UNIT" then
+			Bounty.NoteUnit("mouseover")
+		elseif unit then
+			Bounty.NoteUnit(unit)
+		end
+	end)
+end
+
 function Bounty.Load()
 	SG.db.bounties = SG.db.bounties or {}
+	local now0 = SG.now()
+	for name, f in pairs(faces()) do
+		if type(f) ~= "table" or now0 - (f.t or 0) > FACE_KEEP then
+			faces()[name] = nil
+		end
+	end
+	watchFaces()
 	SG.db.claims = SG.db.claims or {}
 	local bounties, claims = db()
 	local now = SG.now()
