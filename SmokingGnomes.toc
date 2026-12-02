@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Smoking Gnomes Inc.
-## Notes: Gnome harvesting Production Report and Recall Notices for <Smoking Gnomes>.
+## Notes: Gnome harvesting leaderboard, job titles, payroll and corporate spies for your Horde guild. By <Smoking Gnomes>.
 ## Author: <Smoking Gnomes>
 ## Version: @project-version@
 ## SavedVariables: SmokingGnomesDB

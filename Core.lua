@@ -1118,16 +1118,36 @@ function SG.jobTitle(name, honor)
 			nextTitle, need, nextPay = n and n[2], n and (n[1] - honor), n and n[3]
 		end
 	end
-	return title, nextTitle, need, pay, nextPay
+	return title, nextTitle, need, SG.salary(pay), SG.salary(nextPay)
 end
 
--- The ladder as text lines: { left, right, isMine } per title, mine marked.
+-- Whether this company pays salaries at all (a rule its guild master sets; see Payroll.lua).
+function SG.paysSalaries()
+	return not ns.Company or ns.Company.Get().payroll == 1
+end
+
+-- A title's salary as this company pays it: nothing without a payroll, otherwise the
+-- ladder's amount scaled by the company's pay scale, in whole silver.
+function SG.salary(base)
+	if not base then
+		return nil
+	elseif not SG.paysSalaries() then
+		return 0
+	end
+	local scale = ns.Company and ns.Company.Get().scale or 100
+	return math.floor(base * scale / 100 / 100) * 100
+end
+
+-- The ladder as text lines: { left, right, isMine } per title, mine marked. Without a
+-- payroll, the right column is empty.
 function SG.ladderLines()
 	local honor = SG.honorCount(SG.db.players[SG.myName])
 	local mine = SG.jobTitle(SG.myName, honor)
+	local pays = SG.paysSalaries()
 	local out = {}
 	for _, t in ipairs(SG.TITLES) do
-		out[#out + 1] = { ("%d  %s"):format(t[1], t[2]), t[3] > 0 and (SG.money(t[3]) .. " a week") or "unpaid", t[2] == mine }
+		local pay = SG.salary(t[3])
+		out[#out + 1] = { ("%d  %s"):format(t[1], t[2]), pays and (pay > 0 and (SG.money(pay) .. " a week") or "unpaid") or "", t[2] == mine }
 	end
 	return out, honor, mine
 end
@@ -1293,7 +1313,8 @@ local HELP = {
 	"/gnomes welcome  the short how-it-works page again",
 	"/gnomes payroll  last week's salaries: who earned what (open to everyone)",
 	"/gnomes payroll paid  CEO: mark last week's payroll as paid (employees get a popup)",
-	"/gnomes payroll cap <gold>  officers: the most payroll may cost in a week (0 for no cap)",
+	"/gnomes payroll cap <gold>  CEO: the most payroll may cost in a week (0 for no cap)",
+	"/gnomes company  the company rules; the CEO changes them: officers 3, payroll on/off, scale 50, cap 25, announce on/off",
 	"/gnomes spies  list suspected corporate spies",
 	"/gnomes spy <full name> [gold]  officers: report a corporate spy, e.g. Legs Dogman 50g (or target the player)",
 	"/gnomes spy cancel <name>  officers: withdraw your report",
@@ -1314,6 +1335,7 @@ local HELP = {
 	"/gnomes test promo  show a fake promotion",
 	"/gnomes test gank  show a fake spotted gnome",
 	"/gnomes test commendation  show a fake commendation popup",
+	"/gnomes test eotw  show the weekly Employee of the Week guild chat line (not posted)",
 	"/gnomes check  self-test the anti-tamper signing",
 }
 
@@ -1331,7 +1353,8 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 			SG.print(("Salary: %s for every week you harvest an honorable gnome."):format(SG.money(pay)))
 		end
 		if nextTitle then
-			SG.print(("%d more honorable gnome%s to %s (%s a week)."):format(need, need == 1 and "" or "s", nextTitle, SG.money(nextPay)))
+			SG.print(("%d more honorable gnome%s to %s%s."):format(need, need == 1 and "" or "s", nextTitle,
+				SG.paysSalaries() and (" (" .. SG.money(nextPay) .. " a week)") or ""))
 		end
 	elseif cmd == "board" then
 		printBoard()
@@ -1408,6 +1431,50 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 	elseif cmd == "prize" or cmd == "bonus" then
 		local ok, text = ns.Hall.SetPrize((msg or ""):match("^%s*%S+%s+(%S+)"))
 		SG.print(text)
+	elseif cmd == "company" or cmd == "rules" then
+		-- /gnomes company: the guild master's rules. The CEO changes one at a time:
+		-- officers 1-10 | payroll on/off | scale 10-500 | cap <gold> | announce on/off
+		local key, val = (msg or ""):lower():match("^%s*%S+%s+(%S+)%s*(%S*)")
+		local function show()
+			local lines = ns.Company.Describe()
+			SG.print(lines[1])
+			for i = 2, #lines do
+				print(lines[i])
+			end
+		end
+		if not key then
+			show()
+			if SG.isCEO(SG.myName) then
+				print("  Change one: /gnomes company officers 3, payroll on, scale 50, cap 25 or announce off")
+			end
+			return
+		end
+		local value
+		if key == "payroll" or key == "announce" then
+			value = (val == "on" and 1) or (val == "off" and 0) or nil
+		elseif key == "officers" or key == "scale" or key == "cap" then
+			value = tonumber((val:gsub("[%%g]$", "")))
+			value = value and math.floor(value)
+			local lo, hi = 1, 10
+			if key == "scale" then
+				lo, hi = 10, 500
+			elseif key == "cap" then
+				lo, hi = 0, 100000
+			end
+			if value and (value < lo or value > hi) then
+				value = nil
+			end
+		end
+		if value == nil then
+			SG.print("Usage: /gnomes company officers 1-10 | payroll on/off | scale 10-500 (percent of the salaries) | cap <gold a week, 0 = none> | announce on/off")
+			return
+		end
+		local ok, err = ns.Company.Set(key, value)
+		if not ok then
+			SG.print(err)
+			return
+		end
+		show()
 	elseif cmd == "payroll" or cmd == "salary" or cmd == "salaries" then
 		local arg, val = (msg or ""):lower():match("^%s*%S+%s+(%S+)%s*(%S*)")
 		if arg == "paid" then
@@ -1504,6 +1571,17 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		SG.print("Corporate spies: you " .. (officer and "can" or officer == false and "can't" or "may (roster still loading)") .. " report them.")
 	elseif cmd == "commendations" or cmd == "awards" then
 		ns.UI.ShowView("awards", true)
+	elseif cmd == "test" and SG.RELEASE == "dev" and (msg or ""):lower():find("franchise", 1, true) then
+		-- Dev builds only, this session only: act as if this character were in another
+		-- guild, to check what a new franchise sees before its guild master sets any rules.
+		SG.pretendFranchise = not SG.pretendFranchise
+		SG.print(SG.pretendFranchise and "Test: acting as another guild's member (default rules). /gnomes test franchise again to stop."
+			or "Test over: back to your own guild's rules.")
+		ns.UI.Refresh()
+	elseif cmd == "test" and (msg or ""):lower():find("eotw", 1, true) then
+		-- Shows the weekly guild chat line in your own chat frame only.
+		local h = ns.Hall.Week(SG.weekId() - 7) or { winner = SG.myName, n = 7, prize = 0 }
+		SG.print("This goes in guild chat (not posted now): " .. ns.Hall.AnnounceText(h))
 	elseif cmd == "test" and (msg or ""):lower():find("commend", 1, true) then
 		ns.Awards.TestPopup()
 	elseif cmd == "test" and (msg or ""):lower():find("gank", 1, true) then
@@ -1537,9 +1615,10 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		local lines, honor, mine = SG.ladderLines()
 		SG.print(("Job titles by lifetime honorable gnomes (you: %d, %s):"):format(honor, mine))
 		for _, l in ipairs(lines) do
-			print(("  %s%s  ·  %s%s"):format(l[3] and "|cffffd14d" or "", l[1], l[2], l[3] and "  < you|r" or ""))
+			print(("  %s%s%s%s"):format(l[3] and "|cffffd14d" or "", l[1], l[2] ~= "" and ("  ·  " .. l[2]) or "", l[3] and "  < you|r" or ""))
 		end
-		print("  Salary is paid for each week with at least one honorable gnome. The guild master is CEO.")
+		print(SG.paysSalaries() and "  Salary is paid for each week with at least one honorable gnome. The guild master is CEO."
+			or "  This company doesn't pay salaries: titles are for bragging rights. The guild master is CEO.")
 	elseif cmd == "points" then
 		SG.print("Weekly points: each gnome you kill scores by its level against yours.")
 		for _, p in ipairs(SG.POINTS) do

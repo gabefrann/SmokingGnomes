@@ -8,7 +8,7 @@
 -- week = SG.weekId() of the week that was won (the day number of the reset ending it).
 --
 -- Guild chat (visible to everyone, addon or not), once a week at most:
---   - the new Employee of the Week, posted by the officer whose addon records it,
+--   - the new Employee of the Week, posted by the guild master's addon only,
 --   - the prize being paid, posted by the officer who marks it paid.
 -- Individual harvests are not posted: that was too much guild chat.
 
@@ -23,7 +23,8 @@ local CHECK_DELAY = { 90, 150 } -- after login: wait for guildmates' numbers bef
 local CHECK_EVERY = 300         -- and look again every 5 minutes (catches the reset while online)
 local POST_TRIES = 60           -- wait up to 2 minutes for combat to end before giving up
 local TAG = "Smoking Gnomes Inc.: "
-local INSTALL = "github.com/gabefrann/SmokingGnomes"
+local INSTALL = "Smoking Gnomes Inc. on CurseForge"
+local ANNOUNCE_FROM = 20796     -- week ending 9 Dec 2026: older versions already posted the weeks before
 
 local FIELDS = { "week", "winner", "pts", "n", "prize", "paid", "by", "paidBy", "u" }
 local NUMBERS = { week = true, pts = true, n = true, prize = true, paid = true, u = true }
@@ -239,8 +240,8 @@ end
 
 -- Posts once combat (and any chat lockdown) is over; gives up after a couple of minutes.
 local function post(msg, tries)
-	if not inGuild() then
-		return
+	if not inGuild() or ns.Company.Get().announce ~= 1 then
+		return -- the guild master can switch guild chat lines off (/gnomes company announce off)
 	end
 	tries = tries or 0
 	if chatLocked() then
@@ -255,6 +256,26 @@ end
 
 local function prizeText(h)
 	return (h.prize or 0) > 0 and (" Bonus: " .. h.prize .. "g.") or ""
+end
+
+-- The weekly guild chat line. Gnomes, not points: "7.75 points" means nothing to someone
+-- without the addon, and the last sentence tells them why to get it.
+function Hall.AnnounceText(h)
+	local n = h.n or 0
+	return ("%s%s is Employee of the Week with %d gnome%s harvested.%s Get your kills counted: %s"):format(TAG,
+		SG.shortName(h.winner), n, n == 1 and "" or "s", prizeText(h), INSTALL)
+end
+
+-- One line a week, from the guild master's addon only, remembered in their saved data.
+-- Officers' addons still name the winner, quietly: when each one posted, every officer
+-- logging in before the week's record reached them (nobody online to pass it on) posted
+-- the same line again.
+local function announce(h)
+	if not SG.isCEO(SG.myName) or h.week < ANNOUNCE_FROM or (SG.db.settings.announced or 0) >= h.week then
+		return
+	end
+	SG.db.settings.announced = h.week
+	post(Hall.AnnounceText(h))
 end
 
 ---------------------------------------------------------------------------
@@ -282,6 +303,9 @@ function Hall.Check()
 			share(old)
 			SG.print(("Employee of the Week corrected to %s: the CEO isn't eligible."):format(SG.shortName(winner)))
 		end
+		if not SG.isCEO(old.winner) then
+			announce(old) -- an officer named the winner first: the CEO's addon still posts the line
+		end
 		return
 	end
 	if not winner or (pts or 0) <= 0 then
@@ -290,9 +314,8 @@ function Hall.Check()
 	local h = { week = week, winner = winner, pts = pts, n = n, prize = Hall.Prize(), paid = 0,
 		by = SG.myName, paidBy = "", u = SG.now() }
 	share(h)
-	SG.print(("%s is Employee of the Week. Announced in guild chat; it's in the Hall of Fame."):format(SG.shortName(winner)))
-	post(("%sEmployee of the Week is %s with %s points (%d gnome%s).%s Compete with the addon: %s"):format(TAG,
-		SG.shortName(winner), SG.points(pts), n, n == 1 and "" or "s", prizeText(h), INSTALL))
+	SG.print(("%s is Employee of the Week."):format(SG.shortName(winner)))
+	announce(h)
 end
 
 function Hall.Start()
@@ -343,7 +366,7 @@ function Hall.MarkPaid()
 	end
 	h.paid, h.paidBy, h.u = 1, SG.myName, math.max(SG.now(), (h.u or 0) + 1)
 	share(h)
-	if (h.prize or 0) > 0 then
+	if (h.prize or 0) > 0 and h.week >= ANNOUNCE_FROM then -- earlier weeks had their guild chat already
 		post(("%s%dg bonus paid to %s, Employee of the Week. Keep up the good work."):format(TAG, h.prize, SG.shortName(h.winner)))
 	end
 	return true, ("Marked %s's bonus (week ending %s) as paid."):format(SG.shortName(h.winner), Hall.WeekLabel(h.week))

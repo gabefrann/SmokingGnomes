@@ -14,7 +14,6 @@ local SG = ns.SG
 local Bounty = {}
 ns.Bounty = Bounty
 
-local OFFICER_RANK = 1          -- guild rank index 0 (guild master) and 1 may post
 local DURATION = 7 * 86400      -- notices stay open for a week
 -- Closed reports on the Spies tab: see Bounty.List (withdrawn: hidden; expired: a day;
 -- eliminated: until the weekly reset).
@@ -54,7 +53,8 @@ function SG.IsOfficer(name)
 	if rank == nil then
 		return nil -- unknown (roster not loaded, or not in the guild)
 	end
-	return rank <= OFFICER_RANK
+	-- Officers: the top ranks, as many as the guild master's company rules say (2 by default).
+	return rank <= (ns.Company and ns.Company.Get().officers or 2) - 1
 end
 
 local BFIELDS = { "id", "poster", "target", "reward", "created", "expires", "status", "u" }

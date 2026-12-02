@@ -31,6 +31,19 @@ Your title is based on lifetime **honorable** gnomes: a gnome counts unless it w
 
 Your title shows on the Production Report, and in your tooltip to every guildmate running the addon. `/gnomes ranks` prints this table in game, and hovering "Your career" on the Lab Log shows it too.
 
+## Company rules (for guild masters)
+The addon works for any Horde guild. The guild master (the CEO) sets the house rules with `/gnomes company`, and every guildmate running the addon follows them:
+
+| Rule | Command | Default |
+|---|---|---|
+| Officers: how many top guild ranks report spies, set the bonus and name the Employee of the Week | `/gnomes company officers 3` | the top 2 ranks |
+| Payroll: whether job titles earn salaries | `/gnomes company payroll on` | off (on for <Smoking Gnomes>) |
+| Pay scale: salaries as a percentage of the ladder below | `/gnomes company scale 50` | 100% |
+| Payroll cap: the most a week's payroll may cost | `/gnomes company cap 25` | none |
+| Employee of the Week in guild chat | `/gnomes company announce off` | on |
+
+`/gnomes company` on its own shows the rules in force to anyone. Switching the payroll on starts it with the week running at the time, so nobody is owed salaries for earlier weeks. Without a payroll, job titles are for bragging rights and the Payroll button is hidden.
+
 ## Payroll
 - **No work, no pay:** your salary is owed only for a week in which you harvested at least one honorable gnome. Inactive members cost nothing.
 - After each weekly reset, the **Payroll** view lists last week's salaries: click the gold coin at the top of the window, or type `/gnomes payroll`. Everyone can see it.
@@ -38,7 +51,7 @@ Your title shows on the Production Report, and in your tooltip to every guildmat
 - The CEO's weekly memo lists **who to pay**: each employee owed a salary with the amount, the Employee of the Week bonus, the total, and the commands to type afterwards. Officers' memos point them to the guild bank instead.
 - The CEO is never on the payroll and can't be Employee of the Week.
 - **Budget cap:** `/gnomes payroll cap 25` limits the payroll to 25g a week. Above that, every salary is cut by the same share and the Payroll view says so. `0` removes the cap.
-- The first payroll is for the week ending 2 December 2026. Until then, the Payroll view previews the current week.
+- The first payroll covers the week the guild master switched it on (for <Smoking Gnomes>, the week ending 2 December 2026). Until that week ends, the Payroll view previews it.
 
 Last week's top harvester (not counting the CEO) is **Employee of the Week** for the following week. They get a star on the board and a line in their tooltip.
 
@@ -46,7 +59,7 @@ Last week's top harvester (not counting the CEO) is **Employee of the Week** for
 - The first time you log in after each weekly reset, a short memo pops up once: your gnomes and points last week, your place, your payday (or, if there wasn't one, why not), the Employee of the Week and any new Commendations. `/gnomes memo` shows it again. It's only shown to you; nothing is posted. It waits until you're out of combat, and skips weeks in which nobody harvested anything.
 
 ## Employee of the Week bonus
-- After each weekly reset, the addon of the first guild master or officer online names last week's top scorer **Employee of the Week** and posts it in guild chat (one line a week).
+- After each weekly reset, the addon of the first guild master or officer online names last week's top scorer **Employee of the Week**. The guild master's addon posts it in guild chat, once, the next time they log in (one line a week; `/gnomes test eotw` shows the line without posting it).
 - **Bonus:** officers set the weekly gold bonus with `/gnomes prize 50` (0 for none). It applies to the next winner, and to the latest one still unpaid. The CEO pays it by mail, then types `/gnomes paid`: guild chat gets a thank-you.
 - Starts with the week ending 2 December 2026. Only the guild master and officers (the top two ranks) can name winners or set the bonus, and only the CEO can mark it paid; everyone's addon checks that against the guild roster. Every week's winner is kept, for a Hall of Fame later.
 
@@ -55,7 +68,7 @@ Last week's top harvester (not counting the CEO) is **Employee of the Week** for
 - At most one of these popups a minute, however big the guild gets. Kills in between are counted, and the next popup shows the latest one with "Plus 3 more by the company". Your own kills always get their popup.
 
 ## Corporate Spies (bounties)
-- **Who can post:** the guild master and the rank directly below (guild rank index 0 and 1). To change this, edit `OFFICER_RANK` at the top of `Bounty.lua`.
+- **Who can post:** officers, which means the top two guild ranks unless the guild master changes it with `/gnomes company officers <n>`.
 - **How to report one:** use the **Spies** tab: type the spy's full name, first and last (or leave it empty to use your current target), set the reward in the game's own gold and silver boxes, then click **Report**. Or type `/gnomes spy Legs Dogman 50g`. A first name alone isn't accepted: it could match someone else with that first name.
 - **Who it can target:** any player, not just gnomes. Use `Name-Realm` for players from another realm.
 - **Claiming:** the first guildmate to land the killing blow (or whose pet does) in the open world claims it automatically. If two claims arrive, the earlier kill wins. The addon checks that the claimed kill really was the named player whenever it can.

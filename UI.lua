@@ -1428,10 +1428,11 @@ local function refreshMine()
 	careerBox.nxt:SetText(c.nextTitle or "")
 	local barW = CW - 20 - math.ceil(careerBox.cur:GetStringWidth()) - math.ceil(careerBox.nxt:GetStringWidth()) - 20
 	careerBox.bar:SetValue(c.share, barW)
-	careerBox.payNow:SetText(c.pay > 0 and (SG.money(c.pay) .. " a week") or "unpaid")
+	local pays = SG.paysSalaries() -- without a payroll, titles carry no salary line
+	careerBox.payNow:SetText(not pays and "" or (c.pay > 0 and (SG.money(c.pay) .. " a week") or "unpaid"))
 	careerBox.togo:SetText(c.nextTitle and (c.need .. " more to go") or "top of the ladder")
 	local nextPay = ""
-	if c.nextTitle then
+	if c.nextTitle and pays then
 		nextPay = ("|cff%s%s|r"):format(hex(T.gold), (c.nextPay or 0) > 0 and (SG.money(c.nextPay) .. " a week") or "unpaid")
 		if raiseText(c) then
 			nextPay = nextPay .. ("  |cff%s+%s|r"):format(hex(T.accent), SG.money(c.nextPay - c.pay))
@@ -1875,7 +1876,7 @@ local function makeMoneyInput(parent)
 	g:SetNumeric(true)
 	g:SetPoint("LEFT")
 	local coin = m:CreateTexture(nil, "ARTWORK")
-	coin:SetTexture("Interface\MoneyFrame\UI-GoldIcon")
+	coin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
 	coin:SetSize(13, 13)
 	coin:SetPoint("LEFT", g, "RIGHT", 4, 0)
 	m.gold, m.boxes = g, { g }
@@ -2638,7 +2639,10 @@ end
 
 local function refreshWelcome()
 	SG.db.settings.welcomed = true -- shown once; /gnomes welcome brings it back
-	setHead("WELCOME ABOARD", nil, "Smoking Gnomes Inc. pays you to harvest gnomes.")
+	local pays = SG.paysSalaries()
+	setHead("WELCOME ABOARD", nil, pays and "Smoking Gnomes Inc. pays you to harvest gnomes." or "Smoking Gnomes Inc. is hiring gnome harvesters.")
+	welcome.steps[3].t:SetText(pays and WELCOME[3]
+		or "Honorable kills (not grey to you) get you promoted, from Unpaid Intern up to Chief Medical Officer.")
 	local y = 0
 	for _, step in ipairs(welcome.steps) do
 		step.n:ClearAllPoints()
@@ -2734,6 +2738,12 @@ function UI.Refresh()
 	UI.RefreshCrests() -- tabard data can arrive after login
 	hidePage()
 
+	-- A company without a payroll has no Payroll button; its page falls back to the Report.
+	local pays = SG.paysSalaries()
+	coin:SetShown(pays)
+	if mode == "payroll" and not pays then
+		mode = "week"
+	end
 	coin.active = mode == "payroll"
 	coin:Paint()
 	gear.active = mode == "settings" or mode == "help"
@@ -3257,8 +3267,10 @@ end
 local function paydayText(d)
 	local gold, red = hex(T.gold), hex(T.red)
 	local none = ("|cff%sNo payday.|r "):format(red)
-	if d.payrollLater then
-		return "The first payday is for the week ending 2 Dec."
+	if not SG.paysSalaries() then
+		return nil -- this company doesn't pay salaries: no payday section
+	elseif d.payrollLater then
+		return ("The first payday is for the week ending %s."):format(ns.Hall.WeekLabel(ns.Payroll.FirstWeek()))
 	elseif SG.guildMaster and SG.sameName(SG.myName, SG.guildMaster) then
 		return "The CEO isn't on the payroll."
 	elseif d.listed and d.pay > 0 then
@@ -3288,7 +3300,7 @@ end
 local function payList(d)
 	local acc = hex(T.accent)
 	local items, notes, cmds = {}, {}, {}
-	if not d.payrollLater then
+	if not d.payrollLater and SG.paysSalaries() then
 		if d.paid then
 			notes[#notes + 1] = ("Salaries: |cff%sPaid|r."):format(acc)
 		elseif #d.payList == 0 then
@@ -3374,11 +3386,17 @@ function UI.ShowMemo()
 		y = y - 14
 	end
 
-	caption(memo.payCap)
-	memo.pay:SetText(paydayText(d))
-	memo.pay:ClearAllPoints()
-	memo.pay:SetPoint("TOPLEFT", 16, y)
-	y = y - math.ceil(memo.pay:GetStringHeight()) - 14
+	local payday = paydayText(d)
+	memo.payCap:Hide()
+	memo.pay:Hide()
+	if payday then
+		caption(memo.payCap)
+		memo.pay:SetText(payday)
+		memo.pay:ClearAllPoints()
+		memo.pay:SetPoint("TOPLEFT", 16, y)
+		memo.pay:Show()
+		y = y - math.ceil(memo.pay:GetStringHeight()) - 14
+	end
 
 	local eow = memo.eow
 	memo.eowCap:Hide()

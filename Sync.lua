@@ -8,6 +8,7 @@
 --   B|version|<8 fields>|signature              a Recall Notice (bounty), see Bounty.lua
 --   C|version|<6 fields>|signature              a claim on a Recall Notice
 --   D|version|id|by|t|signature                 a claimed reward marked paid (from 0.23.1)
+--   G|version|<8 fields>|signature              the guild master's company rules, see Payroll.lua
 --   W|version|<9 fields>|signature              a Hall of Fame week, see Hall.lua
 --   P|version|<6 fields>|signature              a week's payroll marked paid, see Payroll.lua
 --   S|version|name|class|level|map              a gnome spotted in gank mode (not signed:
@@ -71,6 +72,8 @@ local function messageFor(item)
 		return ns.Bounty.ClaimMessage(item.key)
 	elseif item.kind == "paid" then
 		return ns.Bounty.PaidMessage(item.key)
+	elseif item.kind == "company" then
+		return ns.Company.Message()
 	elseif item.kind == "kill" then
 		return ns.Ledger.Message(item.key)
 	elseif item.kind == "spot" then
@@ -99,6 +102,8 @@ local function versionOf(kind, key)
 		return ns.Hall.Version(key)
 	elseif kind == "payroll" then
 		return ns.Payroll.Version(key)
+	elseif kind == "company" then
+		return ns.Company.Version()
 	end
 	return ns.Bounty.Version(kind, key)
 end
@@ -257,6 +262,9 @@ end
 local function relayAll(first, since)
 	if first and SG.db.players[first] then
 		Sync.Enqueue("entry", first)
+	end
+	if SG.db.company then
+		Sync.Enqueue("company", "1") -- the guild master's rules: one small record
 	end
 	for _, rec in ipairs(ns.Bounty.RelayList()) do
 		Sync.Enqueue(rec[1], rec[2])
@@ -618,6 +626,8 @@ function Sync.OnMessage(prefix, text, channel, sender)
 		-- E|version|name|class|race|sex|zone|seenAt|seenBy: a reported spy's look and last sighting
 		Sync.MarkHeard("face", p[3], tonumber(p[8]) or 1)
 		ns.Bounty.ReceiveFace(p[3], p[4], p[5], p[6], p[7], p[8], p[9])
+	elseif kind == "G" then
+		ns.Company.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
 	elseif kind == "B" or kind == "C" or kind == "D" then
 		-- fields sit between the version and the signature
 		local raw = table.concat(p, "|", 3, #p - 1)

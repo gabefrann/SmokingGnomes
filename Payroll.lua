@@ -26,9 +26,14 @@ end
 
 Payroll.START_WEEK = START_WEEK
 
--- The cap in gold (0 = no cap). Set by an officer on their own computer.
+-- The first week the payroll covers: from when the guild master switched it on.
+function Payroll.FirstWeek()
+	return math.max(START_WEEK, ns.Company.Get().from or START_WEEK)
+end
+
+-- The cap in gold (0 = no cap): a company rule, the same for everyone.
 function Payroll.Cap()
-	return SG.db.settings.payrollCap or 0
+	return ns.Company.Get().cap or 0
 end
 
 -- The payroll for the week ending `week`. With `live`, the current week so far.
@@ -38,6 +43,9 @@ end
 function Payroll.Compute(week, live, percent)
 	local cur = SG.weekId()
 	local rows, total = {}, 0
+	if ns.Company.Get().payroll ~= 1 then
+		return rows, 0, 100 -- this company doesn't pay salaries
+	end
 	for name, e in pairs(SG.db.players) do
 		local worked, lifetime
 		if live then
@@ -86,7 +94,7 @@ end
 -- the first payroll week is still running.
 function Payroll.ViewWeek()
 	local last = SG.weekId() - 7
-	if last < START_WEEK then
+	if last < Payroll.FirstWeek() then
 		return SG.weekId(), true
 	end
 	return last, false
@@ -209,7 +217,7 @@ function Payroll.MarkPaid()
 	end
 	local week, preview = Payroll.ViewWeek()
 	if preview then
-		return false, "The first payroll is for the week ending 2 December. Pay it after that reset."
+		return false, ("The first payroll is for the week ending %s. Pay it after that reset."):format(ns.Hall.WeekLabel(Payroll.FirstWeek()))
 	end
 	if db()[week] then
 		return false, ("The payroll for the week ending %s is already marked paid."):format(ns.Hall.WeekLabel(week))
@@ -233,16 +241,189 @@ function Payroll.MarkPaid()
 		ns.Hall.WeekLabel(week), paidRows, paidRows == 1 and "" or "s", SG.money(total))
 end
 
--- /gnomes payroll cap <gold>: the most the payroll may cost in a week (0 = no cap).
+-- /gnomes payroll cap <gold>: the most the payroll may cost in a week (0 = no cap). A
+-- company rule now, so only the guild master sets it (also /gnomes company cap).
 function Payroll.SetCap(gold)
-	if SG.IsOfficer(SG.myName) ~= true then
-		return false, "Only the guild master and officers can set the payroll cap."
-	end
 	gold = math.floor(tonumber(gold) or -1)
 	if gold < 0 then
 		return false, "Usage: /gnomes payroll cap 25  (gold per week, 0 for no cap)"
 	end
-	SG.db.settings.payrollCap = gold
+	local ok, err = ns.Company.Set("cap", gold)
+	if not ok then
+		return false, err
+	end
 	return true, gold > 0 and ("Payroll capped at %dg a week. Above that, every salary is cut by the same share."):format(gold)
 		or "Payroll cap removed."
+end
+
+---------------------------------------------------------------------------
+-- Company rules: set by the guild master and the same for the whole guild, so the addon
+-- fits any guild (a "franchise") without code changes. One signed record, relayed like
+-- the others and only counted when it comes from the current guild master:
+--   G|version|officers|payroll|scale|cap|announce|from|by|u|signature
+-- officers: how many top guild ranks count as officers (spy reports, the bonus, naming
+-- the Employee of the Week); payroll: 1 when job titles earn salaries; scale: salaries as
+-- a percentage of the ladder; cap: the most a week's payroll may cost, in gold (0 = none);
+-- announce: 1 to post the Employee of the Week in guild chat; from: the first week the
+-- payroll covers. Older versions ignore G messages and keep Smoking Gnomes' own rules.
+---------------------------------------------------------------------------
+
+local Company = {}
+ns.Company = Company
+
+local GFIELDS = { "officers", "payroll", "scale", "cap", "announce", "from", "by", "u" }
+local GNUM = { officers = true, payroll = true, scale = true, cap = true, announce = true, from = true, u = true }
+local HOME_GUILD = "Smoking Gnomes" -- the original company: these were its rules before
+local isHomeGuild -- true or false once the game has said which guild we're in
+
+local function home()
+	if isHomeGuild == nil then
+		local ok, name = pcall(GetGuildInfo, "player")
+		name = ok and SG.str(name)
+		if name then
+			isHomeGuild = name == HOME_GUILD
+		end
+	end
+	return isHomeGuild ~= false -- unknown yet: keep the old rules rather than switch them off
+end
+
+-- The rules before the guild master sets any: Smoking Gnomes keeps what it had; any other
+-- guild starts without a payroll, so nobody is "owed" salaries their guild never offered.
+local function defaults()
+	local mine = home()
+	return {
+		officers = 2, payroll = mine and 1 or 0, scale = 100, announce = 1, from = START_WEEK,
+		cap = mine and SG.db and SG.db.settings.payrollCap or 0, -- the old per-computer cap, if set
+	}
+end
+
+local function encodeG(c)
+	local out = {}
+	for i, f in ipairs(GFIELDS) do
+		if GNUM[f] then
+			out[i] = tostring(math.max(0, math.floor(tonumber(c[f]) or 0)))
+		else
+			out[i] = (tostring(c[f] or ""):gsub("|", ""))
+		end
+	end
+	return table.concat(out, "|")
+end
+
+local function decodeG(raw, sig)
+	if type(raw) ~= "string" or sig ~= SG.sign("G", raw) then
+		return nil
+	end
+	local p = { strsplit("|", raw) }
+	if #p ~= #GFIELDS then
+		return nil
+	end
+	local c = { raw = raw, sig = sig }
+	for i, f in ipairs(GFIELDS) do
+		if GNUM[f] then
+			c[f] = tonumber(p[i])
+			if not c[f] then
+				return nil
+			end
+		else
+			c[f] = p[i]
+		end
+	end
+	if c.by == "" or c.officers < 1 or c.officers > 10 or c.scale < 10 or c.scale > 500 then
+		return nil
+	end
+	return c
+end
+
+local checked = false
+-- The rules in force: the guild master's record, or the defaults until there is one.
+function Company.Get()
+	if SG.pretendFranchise then
+		return { officers = 2, payroll = 0, scale = 100, announce = 1, from = START_WEEK, cap = 0 } -- /gnomes test franchise
+	end
+	local c = SG.db and SG.db.company
+	if c and not checked then
+		checked = true
+		c = decodeG(c.raw, c.sig) -- a hand-edited saved file doesn't count
+		SG.db.company = c
+	end
+	if c and SG.isCEO(c.by) then
+		return c
+	end
+	return defaults()
+end
+
+function Company.Version()
+	local c = SG.db.company
+	return c and c.u or 0
+end
+
+function Company.Message()
+	local c = SG.db.company
+	return c and ("G|%d|%s|%s"):format(SG.VERSION, c.raw, c.sig)
+end
+
+function Company.Receive(raw, sig)
+	local c = decodeG(raw, sig)
+	if not c or c.u > SG.now() + 600 then
+		return
+	end
+	ns.Sync.MarkHeard("company", "1", c.u)
+	if SG.guildMaster and not SG.isCEO(c.by) then
+		return -- only the guild master sets the rules
+	end
+	local old = SG.db.company
+	if old and c.u <= (old.u or 0) then
+		return
+	end
+	SG.db.company = c
+	if old and SG.now() - c.u < 600 then
+		SG.print(("%s updated the company rules. /gnomes company shows them."):format(SG.shortName(c.by)))
+	end
+	ns.UI.Refresh()
+end
+
+-- The guild master changes one rule; everyone online gets it at once, others at login.
+function Company.Set(key, value)
+	if not SG.isCEO(SG.myName) then
+		return false, "Only the guild master (the CEO) sets the company rules."
+	end
+	local now = Company.Get()
+	local c = {}
+	for k in pairs(GNUM) do
+		c[k] = now[k]
+	end
+	if key == "payroll" and value == 1 and c.payroll ~= 1 then
+		c.from = SG.weekId() -- salaries start with the week running now
+	end
+	c[key] = value
+	c.by = SG.myName
+	local old = SG.db.company
+	c.u = math.max(SG.now(), (old and old.u or 0) + 1)
+	c.raw = encodeG(c)
+	c.sig = SG.sign("G", c.raw)
+	SG.db.company = c
+	ns.Sync.MarkHeard("company", "1", c.u)
+	ns.Sync.Enqueue("company", "1", true, true)
+	ns.UI.Refresh()
+	return true
+end
+
+-- /gnomes company: the rules in force, as chat lines.
+function Company.Describe()
+	local c = Company.Get()
+	local rec = SG.db.company
+	local set = rec and SG.isCEO(rec.by)
+	local lines = {
+		("Company rules%s:"):format(set and (" (set by " .. SG.shortName(rec.by) .. ")") or " (defaults: the guild master hasn't set any)"),
+		("  Officers: the top %d guild rank%s. They report spies, set the bonus and name the Employee of the Week."):format(
+			c.officers, c.officers == 1 and "" or "s"),
+	}
+	if c.payroll == 1 then
+		lines[#lines + 1] = ("  Payroll: on, %d%% of the job-title salaries%s, from the week ending %s."):format(c.scale,
+			c.cap > 0 and (", capped at " .. c.cap .. "g a week") or "", ns.Hall.WeekLabel(math.max(START_WEEK, c.from)))
+	else
+		lines[#lines + 1] = "  Payroll: off. Job titles are for bragging rights only."
+	end
+	lines[#lines + 1] = ("  Employee of the Week in guild chat: %s."):format(c.announce == 1 and "on" or "off")
+	return lines
 end
