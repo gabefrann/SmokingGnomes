@@ -1534,17 +1534,28 @@ local function refreshPayroll()
 	local week, preview = ns.Payroll.ViewWeek()
 	local record = not preview and ns.Payroll.Record(week)
 	local list, total, percent = ns.Payroll.Compute(week, preview, record and record.percent or nil)
-	local sub = preview and "This week so far. No work, no pay." or ("Week ending %s. No work, no pay."):format(ns.Hall.WeekLabel(week))
+	local ceo = SG.isCEO(SG.myName)
+	local sub
+	if preview then
+		sub = "This week so far. No work, no pay."
+	elseif record then
+		sub = ("Week ending %s. Paid by the CEO."):format(ns.Hall.WeekLabel(week))
+	elseif ceo then
+		sub = ("Week ending %s. Mail these salaries, then type /gnomes payroll paid."):format(ns.Hall.WeekLabel(week))
+	else
+		sub = ("Week ending %s. The CEO pays by mail. No work, no pay."):format(ns.Hall.WeekLabel(week))
+	end
 	if percent < 100 then
 		sub = sub .. (" Budget cap: %d%% of full pay."):format(percent)
 	end
 	setHead("PAYROLL", nil, sub)
+	-- The pill is about the week's payroll as a whole; a single row never says "unpaid".
 	if preview then
 		headPill:Set("PREVIEW", "muted")
 	elseif record then
 		headPill:Set("PAID", "accent")
 	else
-		headPill:Set("UNPAID", "red")
+		headPill:Set(ceo and "TO PAY" or "NOT PAID", "red")
 	end
 	headPill:Show()
 	actionBtn:SetLabel("DONE")
@@ -1566,7 +1577,7 @@ local function refreshPayroll()
 			r.c2:SetText(SG.money(row.pay))
 			ink(r.c2, "gold")
 		else
-			r.c2:SetText("unpaid")
+			r.c2:SetText("-") -- this title has no salary yet (the tooltip says how far off it is)
 			ink(r.c2, "muted")
 		end
 		r.tipColor = ACCENT
@@ -1610,7 +1621,7 @@ local function refreshPayroll()
 			paid = paid + 1
 		end
 	end
-	footL:SetText(("%d paid"):format(paid))
+	footL:SetText(("%d with a salary"):format(paid))
 	footR:SetText(("Total |cff%s%s|r"):format(hex(T.gold), #list > 0 and SG.money(total) or "-"))
 end
 
@@ -3515,7 +3526,10 @@ function UI.CheckMemo()
 	end
 	local s = SG.db.settings
 	local cur = SG.weekId()
-	if s.memoWeek == cur then
+	-- Once a week per character: alts share the saved data, and the guild master's alt
+	-- logging in first used to use up the CEO's memo (the one with the pay list).
+	s.memoWeeks = s.memoWeeks or {}
+	if s.memoWeeks[SG.myName] == cur then
 		return
 	end
 	if InCombatLockdown() then
@@ -3524,7 +3538,7 @@ function UI.CheckMemo()
 	end
 	for _, p in pairs(SG.db.players) do
 		if SG.lastWeekCount(p, cur) > 0 then
-			s.memoWeek = cur
+			s.memoWeeks[SG.myName] = cur
 			UI.ShowMemo()
 			return
 		end
@@ -3653,7 +3667,13 @@ function UI.Toast(e, info)
 		if info.honorable == false then
 			note = "Grey gnome: no credit toward promotion."
 		else
-			note = LAB_NOTES[math.random(#LAB_NOTES)]
+			-- Close to the next title: count down to it instead of the lab line.
+			local _, nextTitle, need = SG.jobTitle(SG.myName, SG.honorCount(e))
+			if nextTitle and need and need > 0 and need <= 5 then
+				note = ("%d more to %s."):format(need, nextTitle)
+			else
+				note = LAB_NOTES[math.random(#LAB_NOTES)]
+			end
 		end
 	end
 	UI.Notice(main, color, table.concat(parts, "  ·  ") .. (info.test and "  (test)" or ""), note)

@@ -48,7 +48,8 @@ The addon works for any Horde guild. The guild master (the CEO) sets the house r
 - **No work, no pay:** your salary is owed only for a week in which you harvested at least one honorable gnome. Inactive members cost nothing.
 - After each weekly reset, the **Payroll** view lists last week's salaries: click the gold coin at the top of the window, or type `/gnomes payroll`. Everyone can see it.
 - **The CEO (guild master) pays everyone**, by mail, then types `/gnomes payroll paid`. Everyone on that payroll gets a popup. Nothing is posted in guild chat. For now only the CEO can mark pay done, so nobody gets paid twice; officers who want to chip in deposit gold in the guild bank.
-- The CEO's weekly memo lists **who to pay**: each employee owed a salary with the amount, the Employee of the Week bonus, the total, and the commands to type afterwards. Officers' memos point them to the guild bank instead.
+- The CEO's weekly memo lists **who to pay**: each employee owed a salary with the amount, the Employee of the Week bonus, the total, and the commands to type afterwards. Officers' memos point them to the guild bank instead. The memo shows once a week per character, so an alt logging in first doesn't use up the CEO's.
+- Until last week's salaries and bonus are marked paid, the CEO also gets a chat reminder shortly after logging in (and just after the reset, if online then).
 - The CEO is never on the payroll and can't be Employee of the Week.
 - **Budget cap:** `/gnomes payroll cap 25` limits the payroll to 25g a week. Above that, every salary is cut by the same share and the Payroll view says so. `0` removes the cap.
 - The first payroll covers the week the guild master switched it on (for <Smoking Gnomes>, the week ending 2 December 2026). Until that week ends, the Payroll view previews it.
@@ -184,7 +185,8 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 | `/gnomes ranks` | Every job title, the honorable gnomes it takes and its weekly salary, with your place marked |
 | `/gnomes payroll` | Open the Payroll view: last week's salaries |
 | `/gnomes payroll paid` | CEO: mark last week's payroll as paid |
-| `/gnomes payroll cap <gold>` | Officers: weekly payroll budget (0 for no cap) |
+| `/gnomes payroll cap <gold>` | CEO: weekly payroll budget (0 for no cap) |
+| `/gnomes company` | The company rules; the CEO changes them (officers, payroll, scale, cap, announce) |
 | `/gnomes spies` | List suspected corporate spies in chat |
 | `/gnomes spy <full name> [gold]` | Officers: report a corporate spy, e.g. `Legs Dogman 50g` (leave the name out to use your target) |
 | `/gnomes spy cancel <name>` | Officers: withdraw your report |

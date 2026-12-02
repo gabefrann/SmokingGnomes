@@ -1713,6 +1713,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 			SG.db.lastOnline = SG.now()
 			resolvePending()
 			ns.Awards.Check()
+			ns.Payroll.Remind() -- the CEO's pay to-do, once per session per week
 			ns.UI.Refresh()
 		end)
 	elseif event == "PARTY_KILL" then

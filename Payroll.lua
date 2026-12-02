@@ -241,6 +241,40 @@ function Payroll.MarkPaid()
 		ns.Hall.WeekLabel(week), paidRows, paidRows == 1 and "" or "s", SG.money(total))
 end
 
+-- The CEO's pay to-do for last week, in chat: salaries not yet marked paid, and an
+-- Employee of the Week bonus not yet marked paid. (Spy rewards: see Bounty.Load.)
+-- Called by the 30-second ticker, so it comes shortly after login, and shortly after the
+-- weekly reset for a CEO who is online then; once per session per week.
+local remindedWeek
+function Payroll.Remind()
+	local cur = SG.weekId()
+	if remindedWeek == cur or not SG.guildMaster then
+		return -- already said, or the roster hasn't loaded yet (asked again in 30 s)
+	end
+	remindedWeek = cur
+	if not SG.isCEO(SG.myName) then
+		return
+	end
+	local week, preview = Payroll.ViewWeek()
+	if not preview and not db()[week] then
+		local rows, total = Payroll.Compute(week)
+		local n = 0
+		for _, r in ipairs(rows) do
+			if r.pay > 0 then
+				n = n + 1
+			end
+		end
+		if n > 0 then
+			SG.print(("Payroll to pay for the week ending %s: %d employee%s, %s in total. Mail it, then type /gnomes payroll paid. /gnomes payroll shows who."):format(
+				ns.Hall.WeekLabel(week), n, n == 1 and "" or "s", SG.money(total)))
+		end
+	end
+	local h = ns.Hall.Week(cur - 7)
+	if h and (h.prize or 0) > 0 and (h.paid or 0) == 0 and not SG.isCEO(h.winner) then
+		SG.print(("Employee of the Week bonus to pay: %dg to %s. Mail it, then type /gnomes paid."):format(h.prize, SG.shortName(h.winner)))
+	end
+end
+
 -- /gnomes payroll cap <gold>: the most the payroll may cost in a week (0 = no cap). A
 -- company rule now, so only the guild master sets it (also /gnomes company cap).
 function Payroll.SetCap(gold)
