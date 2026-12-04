@@ -50,6 +50,7 @@ The addon works for any Horde guild. The guild master (the CEO) sets the house r
 - **The CEO (guild master) pays everyone**, by mail, then types `/gnomes payroll paid`. Everyone on that payroll gets a popup. Nothing is posted in guild chat. For now only the CEO can mark pay done, so nobody gets paid twice; officers who want to chip in deposit gold in the guild bank.
 - The CEO's weekly memo lists **who to pay**: each employee owed a salary with the amount, the Employee of the Week bonus, the total, and the commands to type afterwards. Officers' memos point them to the guild bank instead. The memo shows once a week per character, so an alt logging in first doesn't use up the CEO's.
 - Until last week's salaries and bonus are marked paid, the CEO also gets a chat reminder shortly after logging in (and just after the reset, if online then).
+- The CEO's memo ends with **Staff**: how many guildmates run the addon, who started using it last week, and who played in the last 7 days without it. Characters whose guild rank or public note says "alt" are left out of that last list. "New" counts from the first time the CEO's addon heard of someone, from 0.26 on.
 - The CEO is never on the payroll and can't be Employee of the Week.
 - **Budget cap:** `/gnomes payroll cap 25` limits the payroll to 25g a week. Above that, every salary is cut by the same share and the Payroll view says so. `0` removes the cap.
 - The first payroll covers the week the guild master switched it on (for <Smoking Gnomes>, the week ending 2 December 2026). Until that week ends, the Payroll view previews it.
@@ -83,6 +84,26 @@ Last week's top harvester (not counting the CEO) is **Employee of the Week** for
 - **Last seen:** once anyone running the addon spots a reported spy, the case says where and when ("Seen in Felwood, 20m ago"). Sightings go to the guild every 5 minutes at most per spy.
 - **What everyone sees:** a popup when a spy is reported or eliminated, a red "Corporate spy" line when hovering them in the world, and "Spies eliminated" in each player's tooltip on the board.
 - Notices and claims are signed and relayed the same way as kill counts, so people who were offline still get them.
+
+## Recruiting race (officers)
+Human Resources runs a race between the officers: whoever brings in the most new employees. The CEO (guild master) is the referee and pays the prizes; his own invites only count toward the company total.
+- **Goals:** the CEO sets them, e.g. `/gnomes hiring goal 10 100`: the first officer to 10 recruits wins 100g. Up to 4 goals at once (10, 25, 50 ...). The first goal starts the race; `/gnomes hiring start 3` also counts invites from the last 3 days (up to 14), until a goal has been won.
+- **Who gets the credit:** the officer who invited them, read from the guild's own log (Guild → Log), so it works even when the recruit doesn't run the addon. Any officer running the addon reads the log and shares what it finds.
+- **What counts:** a recruit counts once they've been in the guild for 7 days and the CEO has approved them. Someone who'd been in the guild before, or a new character on an account that already has one in the guild, is flagged and doesn't count. Leaving during the 7 days ends it.
+- **Approving:** the CEO's Report tab, **Hiring** view, lists recruits past their 7 days under the officers. Click one to approve it; shift + right-click strikes it (an alt, or someone who wasn't really recruited). A chat line at login says when new ones are waiting, and his weekly memo lists them. `/gnomes hiring approve <name>` and `/gnomes hiring strike <name>` do the same.
+- **Winning:** the first officer whose approved recruits reach a goal wins it. Everyone gets a popup; the CEO mails the prize, then types `/gnomes hiring paid`, and the winner gets a "prize paid" popup.
+- **What officers see:** a popup when someone they invited joins, and when the CEO approves one. The Hiring view ranks the officers by approved hires, with those still on trial beside them; hover an officer for their recruits. Nothing is posted in guild chat.
+- `/gnomes test hiring` prints what your client reads from the guild log and shows the "New hire" popup. Nothing is recorded or sent.
+
+## Contests
+The CEO (guild master) runs timed hunts with a prize: a "Night Elf Druid Hunt" tonight, a "Gnome Harvest" all weekend.
+- **Setting one up:** PvP tab, **Contest** view, **NEW CONTEST** (or `/gnomes contest new`). The form has three rows: the target race and class (one of each, or "Any"), when it starts (now or up to 24 hours later) and how long it runs (1 hour to a week), and the prize in gold with a "fair fights only" switch. The name comes from the targets. One contest runs at a time.
+- **Scoring:** killing blows by you or your pet on the targets, in the open world (not battlegrounds), during the contest. Points are the weekly board's: fair fights score more. With "fair fights only" on, grey kills don't count at all. Ties go to more kills, then to whoever got there first. Group assists don't count; a groupmate running the addon scores their own killing blows.
+- **The CEO is the referee:** he doesn't compete, and his own kills only add to the company total. He can end a contest early (**END NOW**) or call off one that hasn't started.
+- **Popups:** when a contest is set for later, when it starts (or when you log in during one), on each of your contest kills ("Druid Hunt: 2nd, 0.5 behind Grimtusk"; on a gnome kill this replaces the line under "Gnome smoked!"), and for the winner, two minutes after the end. Nothing is posted in guild chat.
+- **The prize:** the CEO's addon names the winner. He mails the gold, then clicks the winner's row (marked TO PAY) or types `/gnomes contest paid`; the winner gets a popup. Unpaid prizes are on his weekly memo and in a chat reminder at login.
+- **The Contest view** is on the PvP tab (next to Players and Zones) while a contest is coming up or running, and for a week after it ends. The CEO always has it.
+- Only players on this version or later take part; older copies ignore contest records.
 
 ## Repeat customers
 - Every gnome kill is shared with the guild as a small signed record.
@@ -191,6 +212,16 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 | `/gnomes spy <full name> [gold]` | Officers: report a corporate spy, e.g. `Legs Dogman 50g` (leave the name out to use your target) |
 | `/gnomes spy cancel <name>` | Officers: withdraw your report |
 | `/gnomes spy paid <name>` | CEO: mark an eliminated spy's reward as paid |
+| `/gnomes hiring` | Open the recruiting race (Report tab, Hiring view) |
+| `/gnomes hiring goal <recruits> <gold>` | CEO: add a recruiting goal, or change its prize; the first one starts the race |
+| `/gnomes hiring remove <recruits>` | CEO: remove a goal nobody has won yet |
+| `/gnomes hiring start <days>` | CEO: count officers' invites from that many days back (0 to 14) |
+| `/gnomes hiring approve <name>` / `strike <name>` | CEO: approve a recruit past their 7 days, or strike one |
+| `/gnomes hiring paid` | CEO: mark the latest recruiting prize as paid |
+| `/gnomes contest` | Open the contest (PvP tab, Contest view) |
+| `/gnomes contest new` | CEO: the form to start a contest (targets, start, length, prize) |
+| `/gnomes contest end` | CEO: end the running contest now, or call off one that hasn't started |
+| `/gnomes contest paid` | CEO: mark the latest contest prize as paid |
 | `/gnomes who` | Officers: who in the guild has the addon and which version, plus guildmates online without it and how many have never been seen with it |
 | `/gnomes toast` | Turn popups on or off |
 | `/gnomes gank` | Gank mode on or off |
@@ -213,6 +244,8 @@ Keep `## Version: @project-version@` in the `.toc`; the release build fills it i
 | `/gnomes test` | Show a fake kill popup. Your numbers don't change. |
 | `/gnomes test promo` | Show a fake promotion popup |
 | `/gnomes test commendation` | Show a fake commendation popup. Nothing is earned. |
+| `/gnomes test contest` | Show a fake contest kill popup. Nothing is recorded. |
+| `/gnomes test hiring` | Print the guild log's recent joins and who invited them, and show a fake "New hire" popup. Nothing is recorded. |
 | `/gnomes check` | Self-test the anti-tamper signing |
 
 ## Test plan (before sharing)

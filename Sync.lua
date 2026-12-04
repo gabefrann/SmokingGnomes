@@ -11,6 +11,10 @@
 --   G|version|<8 fields>|signature              the guild master's company rules, see Payroll.lua
 --   W|version|<9 fields>|signature              a Hall of Fame week, see Hall.lua
 --   P|version|<6 fields>|signature              a week's payroll marked paid, see Payroll.lua
+--   N|version|<10 fields>|signature             a recruit in the officers' recruiting race, and
+--   J|version|<4 fields>|signature              the race's start and goals, see Hall.lua (Hiring)
+--   T|version|<12 fields>|signature             a contest set by the guild master, and
+--   X|version|<8 fields>|signature              a kill scored in one, see Contest.lua
 --   S|version|name|class|level|map              a gnome spotted in gank mode (not signed:
 --                                               display only, shown to members on that map)
 --   E|version|name|class|race|sex|zone|seenAt|seenBy
@@ -84,6 +88,14 @@ local function messageFor(item)
 		return ns.Hall.Message(item.key)
 	elseif item.kind == "payroll" then
 		return ns.Payroll.Message(item.key)
+	elseif item.kind == "hire" then
+		return ns.Hiring.Message(item.key)
+	elseif item.kind == "jobs" then
+		return ns.Hiring.PlanMessage()
+	elseif item.kind == "contest" then
+		return ns.Contest.Message(item.key)
+	elseif item.kind == "ckill" then
+		return ns.Contest.KillMessage(item.key)
 	end
 end
 
@@ -104,6 +116,14 @@ local function versionOf(kind, key)
 		return ns.Payroll.Version(key)
 	elseif kind == "company" then
 		return ns.Company.Version()
+	elseif kind == "hire" then
+		return ns.Hiring.Version(key)
+	elseif kind == "jobs" then
+		return ns.Hiring.PlanVersion()
+	elseif kind == "contest" then
+		return ns.Contest.Version(key)
+	elseif kind == "ckill" then
+		return ns.Contest.KillVersion(key)
 	end
 	return ns.Bounty.Version(kind, key)
 end
@@ -277,6 +297,14 @@ local function relayAll(first, since)
 	for _, rec in ipairs(ns.Payroll.RelayList(fromWeek)) do
 		Sync.Enqueue(rec[1], rec[2])
 	end
+	-- The recruiting race and its recruits (a handful of small records).
+	for _, rec in ipairs(ns.Hiring.RelayList()) do
+		Sync.Enqueue(rec[1], rec[2])
+	end
+	-- Contests of the last two weeks, and their kills since this player was last online.
+	for _, rec in ipairs(ns.Contest.RelayList(since)) do
+		Sync.Enqueue(rec[1], rec[2])
+	end
 	local kills = ns.Ledger.RelayList(since)
 	local list = {}
 	local cutoff = SG.now() - RELAY_MAX_AGE
@@ -325,6 +353,7 @@ function Sync.Hello()
 end
 
 function Sync.Start()
+	Sync.FirstSeen() -- the first time on this version: everyone known so far is "before records began"
 	C_Timer.After(8, function()
 		Sync.Hello()
 		Sync.Queue(10)
@@ -440,6 +469,9 @@ local function ingest(name, raw, sig, firsthand)
 	new.seen = firsthand and SG.now() or (old and old.seen)
 	new.bad = old and old.bad
 	players[name] = new
+	if not old then
+		Sync.NoteFirstSeen(name) -- their numbers reached me for the first time
+	end
 	-- The full-name entry replaces the same player's old first-name entry.
 	local first = name:match("^%S+")
 	if first and first ~= name and players[first] and first ~= SG.myName then
@@ -473,7 +505,65 @@ end
 -- when they log in.
 ---------------------------------------------------------------------------
 
+-- When each guildmate was first seen with the addon, for the CEO's memo ("new last
+-- week"): their first message to me, or their numbers first reaching me through the
+-- guild. Everyone already known when this started being kept gets 0, "before records
+-- began", so they never count as new. Seeded at login, before any message arrives.
+function Sync.FirstSeen()
+	local fs = SG.db.firstSeen
+	if not fs then
+		fs = {}
+		for name in pairs(SG.db.installs or {}) do
+			fs[name] = 0
+		end
+		for name in pairs(SG.db.players or {}) do
+			fs[name] = 0
+		end
+		SG.db.firstSeen = fs
+		SG.db.firstSeenSince = SG.now()
+	end
+	return fs
+end
+
+function Sync.NoteFirstSeen(name)
+	local fs = Sync.FirstSeen()
+	if name and name ~= "" and not fs[name] then
+		fs[name] = SG.now()
+	end
+end
+
+-- The CEO's memo, Staff: guildmates running the addon (anyone I've heard from, or whose
+-- numbers reached me), who started in [from, to), and who played lately without it.
+-- Alts are left out of "without it" when their rank or public note says so. nil until
+-- the guild roster has loaded.
+function Sync.Staff(from, to)
+	local roster = SG.roster
+	if not roster then
+		return nil
+	end
+	local installs, players, fs = SG.db.installs or {}, SG.db.players or {}, Sync.FirstSeen()
+	local active, alts = SG.rosterActive, SG.rosterAlts or {}
+	local s = { have = 0, total = 0, new = {}, missing = {}, recent = active ~= nil,
+		since = (SG.db.firstSeenSince or 0) > from and SG.db.firstSeenSince or nil }
+	for name in pairs(roster) do
+		s.total = s.total + 1
+		if name == SG.myName or installs[name] or players[name] then
+			s.have = s.have + 1
+			local t = fs[name]
+			if name ~= SG.myName and t and t >= from and t < to then
+				s.new[#s.new + 1] = name
+			end
+		elseif not alts[name] and (not active or active[name]) then
+			s.missing[#s.missing + 1] = name
+		end
+	end
+	table.sort(s.new)
+	table.sort(s.missing)
+	return s
+end
+
 local function noteInstall(name, release)
+	Sync.NoteFirstSeen(name)
 	SG.db.installs = SG.db.installs or {}
 	local rec = SG.db.installs[name] or {}
 	rec.t = SG.now()
@@ -618,6 +708,14 @@ function Sync.OnMessage(prefix, text, channel, sender)
 		ns.Payroll.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
 	elseif kind == "K" then
 		ns.Ledger.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
+	elseif kind == "N" then
+		ns.Hiring.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
+	elseif kind == "J" then
+		ns.Hiring.ReceivePlan(table.concat(p, "|", 3, #p - 1), p[#p])
+	elseif kind == "T" then
+		ns.Contest.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
+	elseif kind == "X" then
+		ns.Contest.ReceiveKill(table.concat(p, "|", 3, #p - 1), p[#p])
 	elseif kind == "S" and #p == 6 then
 		-- S|version|name|class|level|map: a gnome a guildmate just spotted (gank mode)
 		Sync.MarkHeard("spot", p[3], 1)

@@ -240,9 +240,9 @@ local heading, headPill, headRight, actionBtn, subtitle
 local band, heads, dash, card, strip, careerBox, stats, statsNote, footL, footR, empty, form
 local settingsPanel, helpPanel, commandsBtn, welcome
 local mode = "week"
-local boardPeriod = "week" -- the Production Report's switch: "week" or "all"
+local boardPeriod = "week" -- the Production Report's switch: "week", "all" or "hiring"
 local labView = "mine"     -- the Lab Log's switch: "mine" (harvests) or "awards" (commendations)
-local pvpView = "pvp"      -- the PvP tab's switch: "pvp" (players) or "zones" (hunting grounds)
+local pvpView = "pvp"      -- the PvP tab's switch: "pvp" (players), "zones" (hunting grounds) or "contest"
 local periodSwitch, labSwitch, pvpSwitch, awardsPanel
 local lastMode
 local champion -- last week's winner, refreshed with the window
@@ -423,7 +423,7 @@ local function bottomSpace()
 		return 96
 	elseif mode == "mine" then
 		return 78
-	elseif mode == "awards" or mode == "zones" then
+	elseif mode == "awards" or mode == "zones" or mode == "hiring" or mode == "contest" then
 		return 28
 	elseif mode == "recall" then
 		return form:IsShown() and 98 or 28
@@ -687,6 +687,8 @@ local function makeRow()
 	r.c2 = ptext(r, 12, "muted", "RIGHT", NUM)
 	r.pill = makePill(r, 64)
 	r.x = withdrawButton(r)
+	r.bar = makeBar(r, 2) -- Hiring: progress to the next goal, under the name
+	r.bar:Hide()
 	r:EnableMouse(true)
 	r:SetScript("OnEnter", function(self)
 		self.hovering = true
@@ -719,6 +721,10 @@ local function makeRow()
 			SG.print(ok and ("Spy report on " .. target .. " withdrawn.") or tostring(err))
 		elseif button == "LeftButton" and self.payId then
 			UI.ConfirmSpyPaid(self.payId)
+		elseif self.hireName and (button == "LeftButton" or (button == "RightButton" and IsShiftKeyDown())) then
+			UI.ConfirmHire(self.hireName, button == "RightButton") -- the CEO: approve, or strike
+		elseif button == "LeftButton" and self.contestPay then
+			UI.ConfirmContestPaid(self.contestPay) -- the CEO: the contest prize is mailed
 		end
 	end)
 	return r
@@ -728,10 +734,10 @@ end
 local function setupRow(r, s, h)
 	r:SetHeight(h)
 	r:SetAlpha(1)
-	r.me, r.tip, r.tipColor, r.cancelTarget, r.payId = false, nil, nil, nil, nil
+	r.me, r.tip, r.tipColor, r.cancelTarget, r.payId, r.hireName, r.contestPay = false, nil, nil, nil, nil, nil, nil
 	r.line:Show()
 	r.dashes:Hide()
-	for _, part in ipairs({ r.ringO, r.ringI, r.pRing, r.portrait, r.dot, r.star, r.pill, r.x }) do
+	for _, part in ipairs({ r.ringO, r.ringI, r.pRing, r.portrait, r.dot, r.star, r.pill, r.x, r.bar }) do
 		part:Hide()
 	end
 	for _, fs in ipairs({ r.rank, r.name, r.sub, r.tag, r.c1, r.c2 }) do
@@ -1099,6 +1105,8 @@ local function refreshBoard()
 
 	-- Employee of the Week: on the Production Report, both periods.
 	if report and champion then
+		band.label:SetText("Employee of the Week") -- the Hiring page borrows the band for its goal
+		band.tipLines = nil
 		local _, pts = SG.lastWeekWinner()
 		band.pts:SetText(pts .. " pts")
 		band.ptsText = pts .. " points"
@@ -1584,7 +1592,8 @@ local function refreshPayroll()
 		r.tip = { SG.shortName(row.name), row.title,
 			("%d honorable gnome%s %s"):format(row.honor, row.honor == 1 and "" or "s", preview and "this week so far" or "that week") }
 		if row.pay > 0 then
-			r.tip[#r.tip + 1] = ("Salary: %s%s"):format(SG.money(row.pay), percent < 100 and (" (%d%% of full pay, budget cap)"):format(percent) or "")
+			r.tip[#r.tip + 1] = ("%s: %s%s"):format(record and "Paid" or "Salary", SG.money(row.pay),
+				percent < 100 and (" (%d%% of full pay, budget cap)"):format(percent) or "")
 		else
 			local first = SG.TITLES[3]
 			r.tip[#r.tip + 1] = ("No salary yet: %d more honorable gnome%s to %s (%s a week)"):format(
@@ -1598,7 +1607,8 @@ local function refreshPayroll()
 			or "Nobody worked last week.\n\nNo work, no pay: one honorable\ngnome a week earns your salary.")
 		empty:Show()
 	else
-		setHeads({ name = "EMPLOYEE", c1 = "GNOMES", c1W = 44, c2 = "SALARY", c2W = 56 })
+		-- A paid week says what was paid, so nobody reads the amounts as still owed.
+		setHeads({ name = "EMPLOYEE", c1 = "GNOMES", c1W = 44, c2 = record and "PAID" or "SALARY", c2W = 56 })
 		local off = firstRow(#list, PAGE_ROWS)
 		for i = 1, PAGE_ROWS do
 			local row = list[off + i]
@@ -1621,7 +1631,7 @@ local function refreshPayroll()
 			paid = paid + 1
 		end
 	end
-	footL:SetText(("%d with a salary"):format(paid))
+	footL:SetText((record and "%d paid" or "%d with a salary"):format(paid))
 	footR:SetText(("Total |cff%s%s|r"):format(hex(T.gold), #list > 0 and SG.money(total) or "-"))
 end
 
@@ -1919,6 +1929,34 @@ function UI.ConfirmSpyPaid(id)
 	StaticPopup_Show("SMOKINGGNOMES_SPY_PAID", nil, nil, id)
 end
 
+-- The CEO's verdict on a recruit, from a click on their row on the Hiring page: approve
+-- (click) or strike (Shift+right-click). Asks first.
+function UI.ConfirmHire(name, strike)
+	local h = SG.db.hires and SG.db.hires[name]
+	if not h then
+		return
+	elseif SG.demo then
+		SG.print("Demo mode: nothing is approved or struck.")
+		return
+	end
+	local dialog = StaticPopupDialogs.SMOKINGGNOMES_HIRE or {
+		button1 = YES or "Yes", button2 = NO or "No", timeout = 0, whileDead = true, hideOnEscape = true,
+		OnAccept = function(_, data)
+			local fn = data.strike and ns.Hiring.Strike or ns.Hiring.Approve
+			local _, text = fn(data.name)
+			SG.print(text)
+		end,
+	}
+	StaticPopupDialogs.SMOKINGGNOMES_HIRE = dialog
+	local who, by = SG.shortName(h.recruit), SG.shortName(h.recruiter)
+	if strike then
+		dialog.text = ("Strike %s from %s's hires?\n\nFor an alt, or someone who wasn't really recruited. It won't count."):format(who, by)
+	else
+		dialog.text = ("Approve %s as %s's hire?\n\nA real recruit, not an alt, still in the guild after 7 days. It counts toward the recruiting goals."):format(who, by)
+	end
+	StaticPopup_Show("SMOKINGGNOMES_HIRE", nil, nil, { name = h.recruit, strike = strike })
+end
+
 local function postFromForm()
 	local target, fromTarget = form.target:GetText(), false
 	if target == "" then
@@ -2043,8 +2081,8 @@ end
 local TAB_LIST = { { "Report", "week" }, { "PvP", "pvp" }, { "Spies", "recall" }, { "Lab Log", "mine" } }
 
 local function paintTab(b)
-	local on = b.key == mode or (b.key == "week" and mode == "all") or (b.key == "mine" and mode == "awards")
-		or (b.key == "pvp" and mode == "zones")
+	local on = b.key == mode or (b.key == "week" and (mode == "all" or mode == "hiring")) or (b.key == "mine" and mode == "awards")
+		or (b.key == "pvp" and (mode == "zones" or mode == "contest"))
 	b.label:SetFont(FONT, on and 12 or 11, "")
 	b:SetSize(math.ceil(b.label:GetStringWidth()) + (on and 26 or 20), on and 26 or 22)
 	local face, edge, txt
@@ -2298,7 +2336,9 @@ local function buildHead()
 	actionBtn = pageButton(paper, "DONE", "accent")
 	actionBtn:SetPoint("TOPRIGHT", -PAD, -16)
 	actionBtn:SetScript("OnClick", function()
-		if mode == "help" then
+		if mode == "contest" then
+			UI.ContestAction() -- new contest, cancel the form, end now
+		elseif mode == "help" then
 			UI.ShowView("settings", true)
 		else
 			UI.ShowView(mode, false)
@@ -2331,6 +2371,7 @@ local function buildHead()
 				dot:SetPoint("LEFT", prev, "RIGHT", 6, 1)
 				dot:SetText("·")
 				b:SetPoint("LEFT", dot, "RIGHT", 6, -1)
+				b.dot = dot
 			else
 				b:SetPoint("LEFT", 0, 0)
 			end
@@ -2352,6 +2393,13 @@ local function buildHead()
 		end
 		function sw.paint()
 			for _, b in ipairs(sw.buttons) do
+				if sw.visible then -- optional: which items show (only the last ones may hide)
+					local shown = sw.visible(b.key)
+					b:SetShown(shown)
+					if b.dot then
+						b.dot:SetShown(shown)
+					end
+				end
 				local on = b.key == mode
 				ink(b.label, on and "gold" or (b.hover and "ink" or "muted"))
 				tint(b.line, T.gold)
@@ -2360,15 +2408,18 @@ local function buildHead()
 		end
 		return sw
 	end
-	periodSwitch = makeSwitch({ { "week", "This week" }, { "all", "All time" } }, function(k)
+	periodSwitch = makeSwitch({ { "week", "This week" }, { "all", "All time" }, { "hiring", "Hiring" } }, function(k)
 		boardPeriod = k
 	end)
 	labSwitch = makeSwitch({ { "mine", "Harvests" }, { "awards", "Commendations" } }, function(k)
 		labView = k
 	end)
-	pvpSwitch = makeSwitch({ { "pvp", "Players" }, { "zones", "Zones" } }, function(k)
+	pvpSwitch = makeSwitch({ { "pvp", "Players" }, { "zones", "Zones" }, { "contest", "Contest" } }, function(k)
 		pvpView = k
 	end)
+	pvpSwitch.visible = function(k)
+		return k ~= "contest" or ns.Contest.Visible()
+	end
 
 	-- Employee of the Week band.
 	band = CreateFrame("Frame", nil, paper, "BackdropTemplate")
@@ -2390,6 +2441,15 @@ local function buildHead()
 	band.pts:SetPoint("RIGHT", -10, 0)
 	band:EnableMouse(true)
 	band:SetScript("OnEnter", function(self)
+		if self.tipLines then -- the Hiring page's goals
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			for i, line in ipairs(self.tipLines) do -- a leading space marks a muted line
+				local c = i == 1 and TEXT or (line:find("^ ") and MUTED or GOLD)
+				GameTooltip:AddLine((line:gsub("^ ", "")), c[1], c[2], c[3], true)
+			end
+			GameTooltip:Show()
+			return
+		end
 		if not self.full then
 			return
 		end
@@ -2739,6 +2799,11 @@ local function hidePage()
 	footL:SetText("")
 	footR:SetText("")
 	pageTotal, pageVisible = 0, PAGE_ROWS
+	UI.HideContestForm()
+	if actionBtn.role ~= "accent" then
+		actionBtn.role = "accent"
+		actionBtn:Paint()
+	end
 end
 
 function UI.Refresh()
@@ -2754,6 +2819,10 @@ function UI.Refresh()
 	coin:SetShown(pays)
 	if mode == "payroll" and not pays then
 		mode = "week"
+	end
+	-- No contest to show any more (and not the CEO, who starts them): back to the PvP players.
+	if mode == "contest" and not ns.Contest.Visible() then
+		mode, pvpView = "pvp", "pvp"
 	end
 	coin.active = mode == "payroll"
 	coin:Paint()
@@ -2788,6 +2857,10 @@ function UI.Refresh()
 		refreshZones()
 	elseif mode == "payroll" then
 		refreshPayroll()
+	elseif mode == "hiring" then
+		UI.RefreshHiring()
+	elseif mode == "contest" then
+		UI.RefreshContest()
 	elseif mode == "welcome" then
 		refreshWelcome()
 	else
@@ -2795,6 +2868,619 @@ function UI.Refresh()
 	end
 	fitHeight()
 	snapRanks()
+end
+
+-- Report tab, Hiring: the officers' recruiting race (ns.Hiring in Hall.lua). Officers ranked
+-- by hires the CEO approved, the next goal in the band and, on the CEO's copy, the recruits
+-- waiting for a verdict (click: approve, shift+right-click: strike).
+do
+
+local function ordinal(n)
+	local m = n % 100
+	return n .. ((m >= 11 and m <= 13) and "th" or ({ "st", "nd", "rd" })[n % 10] or "th")
+end
+
+local function capital(s)
+	return (s:gsub("^%l", string.upper))
+end
+
+local function officerRow(r, rank, o, goal)
+	setupRow(r, { rank = true, dot = true, c1W = 44, c2W = 56 }, ROW_H)
+	setRank(r, rank)
+	local e = SG.db.players[o.name]
+	local isMe = o.name == SG.myName
+	setName(r, SG.shortName(o.name), e and e.class)
+	r.c1:SetText(o.hired)
+	r.c2:SetText(o.trial > 0 and ("+" .. o.trial) or "-")
+	if goal then -- a thin line under the name: the way to the next goal
+		local w = math.min(110, r.nameMax)
+		r.bar:ClearAllPoints()
+		r.bar:SetPoint("BOTTOMLEFT", r.nameX, 3)
+		r.bar:SetWidth(w)
+		r.bar:SetValue(o.hired / goal.n, w)
+		r.bar:Show()
+	end
+	r.tipColor = ACCENT
+	r.tip = { SG.shortName(o.name), ("%d hired, %d on trial"):format(o.hired, o.trial) }
+	if goal and goal.n > o.hired then
+		r.tip[#r.tip + 1] = ("%d to go for the %s goal"):format(goal.n - o.hired, goal.gold > 0 and (goal.gold .. "g") or "next")
+	end
+	for i, h in ipairs(o.list) do
+		if i > 12 then
+			r.tip[#r.tip + 1] = ("and %d more"):format(#o.list - 12)
+			break
+		end
+		r.tip[#r.tip + 1] = ("%s: %s"):format(SG.shortName(h.recruit), ns.Hiring.StatusText(h))
+	end
+	if #o.list == 0 then
+		r.tip[#r.tip + 1] = "No recruits yet"
+	end
+	r.me = isMe
+	paintRowBg(r)
+end
+
+local function reviewRow(r, h)
+	setupRow(r, { two = true, pill = 64 }, ROW2_H)
+	local e = SG.db.players[h.recruit]
+	setName(r, SG.shortName(h.recruit), e and e.class)
+	r.sub:SetText(("Invited by %s  ·  joined %s"):format(firstName(h.recruiter), dayLabel(h.joined)))
+	r.pill:Set("APPROVE?", "gold")
+	r.hireName = h.recruit
+	r.tipColor = GOLD
+	r.tip = { SG.shortName(h.recruit), ("%s's recruit, in the guild since %s"):format(firstName(h.recruiter), dayLabel(h.joined)),
+		"A real recruit, not someone's alt?", "Click: approve. It counts for the race.", "Shift+right-click: strike it." }
+end
+
+-- The band: the next goal, or the last one won. Its tooltip lists them all.
+local function goalBand(p)
+	local goal, i, n = ns.Hiring.NextGoal()
+	band.full = nil
+	band.pts:SetText("")
+	if goal then
+		band.label:SetText("Next goal")
+		band.name:SetText(capital(ns.Hiring.GoalText(goal)))
+		if n > 1 then
+			band.pts:SetText(("%d of %d"):format(i, n))
+		end
+	elseif n > 0 then
+		band.label:SetText("Recruiting goals")
+		band.name:SetText("All won")
+	else
+		band.label:SetText("Next goal")
+		band.name:SetText("None set yet")
+	end
+	local tip = { "Recruiting goals" }
+	for _, g in ipairs(p.goals) do
+		local text = capital(ns.Hiring.GoalText(g))
+		if g.winner ~= "" then
+			tip[#tip + 1] = (" %s: won by %s%s"):format(text, SG.shortName(g.winner), g.gold > 0 and (g.paid == 1 and ", paid" or ", to be paid") or "")
+		elseif g == goal then
+			tip[#tip + 1] = text .. "  (next)"
+		else
+			tip[#tip + 1] = " " .. text
+		end
+	end
+	if #p.goals == 0 then
+		tip[#tip + 1] = " The CEO sets one: /gnomes hiring goal 10 100"
+	end
+	tip[#tip + 1] = (" Counting officers' invites since %s."):format(dayLabel(p.start))
+	tip[#tip + 1] = " A recruit counts after 7 days in the guild and the CEO's approval."
+	band.tipLines = tip
+	place(band, 26)
+	cursor = cursor + 12
+	return goal
+end
+
+function UI.RefreshHiring()
+	local H = ns.Hiring
+	setHead("HUMAN RESOURCES", nil, "The officers' recruiting race. A recruit counts after 7 days and the CEO's approval.")
+	periodSwitch.paint()
+	place(periodSwitch, 16)
+	cursor = cursor + 12
+	local p = H.Plan()
+	if not p then
+		empty:SetText("No recruiting race yet.\n\nThe CEO starts one with a goal:\n/gnomes hiring goal 10 100\n(first to 10 recruits wins 100g)")
+		empty:Show()
+		footL:SetText("Officers' invites count once it starts")
+		return
+	end
+	local goal = goalBand(p)
+
+	local board = H.Board()
+	local ceo = SG.isCEO(SG.myName) or SG.demo -- demo mode shows the CEO's view
+	local reviews = ceo and H.ToApprove() or {}
+	local list = {}
+	local myRank
+	for i, o in ipairs(board) do
+		list[#list + 1] = { officer = o, rank = i }
+		if o.name == SG.myName then
+			myRank = i
+		end
+	end
+	for _, h in ipairs(reviews) do
+		list[#list + 1] = { review = h }
+	end
+
+	if #list == 0 then
+		empty:SetText("No officers in the race yet.\n\nOfficers' invites count here once\nthe guild roster has loaded.")
+		empty:Show()
+	else
+		setHeads({ c0 = "NO.", name = "OFFICER", nameX = 24, c1 = "HIRED", c1W = 44, c2 = "ON TRIAL", c2W = 56 })
+		local off = firstRow(#list, PAGE_ROWS)
+		local gap = 0
+		for i = 1, PAGE_ROWS do
+			local item = list[off + i]
+			if item and item.officer then
+				officerRow(rows[i], item.rank, item.officer, goal)
+				place(rows[i])
+			elseif item then
+				reviewRow(rows[i], item.review)
+				place(rows[i], nil, gap == 0 and i > 1 and 10 or 0) -- a little space before the first one
+				gap = 1
+			end
+		end
+		-- My own row, pinned under the page when it's scrolled off.
+		if myRank and (myRank <= off or myRank > off + PAGE_ROWS) then
+			officerRow(rows[MAX_ROWS], myRank, board[myRank], goal)
+			place(rows[MAX_ROWS], nil, 6)
+		end
+	end
+
+	local mine = myRank and board[myRank]
+	if mine and goal and goal.n > mine.hired then
+		footL:SetText(("You: %s, %d to go"):format(ordinal(myRank), goal.n - mine.hired))
+	elseif mine then
+		footL:SetText(("You: %s, %d hired"):format(ordinal(myRank), mine.hired))
+	elseif #reviews > 0 then
+		footL:SetText(("|cff%s%d|r to approve"):format(hex(T.gold), #reviews))
+	else
+		footL:SetText("Counting since " .. dayLabel(p.start))
+	end
+	local company = H.CompanyCount()
+	footR:SetText(("Company: |cff%s%d|r new since %s"):format(hex(T.ink), company, dayLabel(p.start)))
+end
+
+end
+
+-- PvP tab, Contest: the guild master's hunts (ns.Contest in Contest.lua). The board of
+-- the running (or latest) contest and, for the CEO, a short form to start one: target race
+-- and class, when and for how long, the prize and fair fights only.
+do
+
+local FORM_H = 112
+local contestForm, menu
+local formOpen = false
+local choice = { race = "", class = "", start = 1, length = 3, fair = true } -- kept between visits
+
+local function hideMenu()
+	if menu then
+		menu:Hide()
+	end
+end
+
+-- hidePage() calls this on every refresh; the menu is the form's child, so it comes back
+-- with the form if it was open.
+function UI.HideContestForm()
+	if contestForm then
+		contestForm:Hide()
+	end
+end
+
+-- A dropdown: a settings-style box with the value on the left and a small down arrow,
+-- drawn from four lines so no font has to have the glyph.
+local function dropdown(parent, w)
+	local b = control(parent, w)
+	b.label:ClearAllPoints()
+	b.label:SetPoint("LEFT", 7, 0)
+	b.label:SetPoint("RIGHT", -16, 0)
+	b.label:SetJustifyH("LEFT")
+	b.arrow = {}
+	for i = 0, 3 do
+		local t = solid(b, "OVERLAY")
+		t:SetSize(7 - i * 2, 1)
+		t:SetPoint("CENTER", b, "RIGHT", -9, 2 - i)
+		b.arrow[#b.arrow + 1] = t
+	end
+	themed(function()
+		for _, t in ipairs(b.arrow) do
+			tint(t, T.muted)
+		end
+	end)
+	return b
+end
+
+-- The list under a dropdown. items: { value, label }; pick(value) on a click.
+local function openMenu(owner, items, current, pick)
+	if not menu then
+		menu = CreateFrame("Frame", nil, contestForm, "BackdropTemplate")
+		menu:SetFrameStrata("DIALOG")
+		menu:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
+		menu:EnableMouse(true)
+		menu.rows = {}
+	end
+	if menu:IsShown() and menu.owner == owner then
+		menu:Hide()
+		return
+	end
+	menu.owner = owner
+	local pc, ic = T.paper, T.ink
+	menu:SetBackdropColor(pc[1], pc[2], pc[3], 0.98)
+	menu:SetBackdropBorderColor(ic[1], ic[2], ic[3], 0.35)
+	for i, item in ipairs(items) do
+		local r = menu.rows[i]
+		if not r then
+			r = CreateFrame("Button", nil, menu)
+			r:SetHeight(16)
+			r.hl = solid(r, "BACKGROUND")
+			r.hl:SetAllPoints()
+			r.hl:Hide()
+			r.label = ptext(r, 10, "ink", "LEFT", NUM)
+			r.label:SetPoint("LEFT", 7, 0)
+			r:SetScript("OnEnter", function(self) self.hl:Show() end)
+			r:SetScript("OnLeave", function(self) self.hl:Hide() end)
+			menu.rows[i] = r
+		end
+		r:ClearAllPoints()
+		r:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 16)
+		r:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * 16)
+		tint(r.hl, T.ink, 0.10)
+		r.label:SetText(item[2])
+		ink(r.label, item[1] == current and "gold" or "ink")
+		r:SetScript("OnClick", function()
+			menu:Hide()
+			pick(item[1])
+			UI.Refresh()
+		end)
+		r:Show()
+	end
+	for i = #items + 1, #menu.rows do
+		menu.rows[i]:Hide()
+	end
+	menu:SetSize(math.max(owner:GetWidth(), 90), #items * 16 + 2)
+	menu:ClearAllPoints()
+	menu:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -1)
+	menu:Show()
+end
+
+local function listOf(source, anyLabel)
+	local out = {}
+	if anyLabel then
+		out[1] = { "", anyLabel }
+	end
+	for i, item in ipairs(source) do
+		out[#out + 1] = anyLabel and { item[1], item[2] } or { i, item[2] }
+	end
+	return out
+end
+
+local function labelOf(items, value)
+	for _, item in ipairs(items) do
+		if item[1] == value then
+			return item[2]
+		end
+	end
+	return items[1][2]
+end
+
+local function startContest()
+	local C = ns.Contest
+	if SG.demo then
+		SG.print("Demo mode: nothing is started.")
+		return
+	end
+	contestForm.prize:ClearFocus()
+	local ok, text = C.Begin({ race = choice.race, class = choice.class, fair = choice.fair,
+		startIn = C.STARTS[choice.start][1], length = C.LENGTHS[choice.length][1],
+		prize = tonumber(contestForm.prize:GetText()) or 0 })
+	SG.print(text)
+	if ok then
+		formOpen = false
+		hideMenu()
+		contestForm.prize:SetText("")
+		UI.Refresh()
+	end
+end
+
+-- Three rows (target, when, prize and fair fights) and the start button.
+local function buildForm()
+	local C = ns.Contest
+	local f = CreateFrame("Frame", nil, paper)
+	contestForm = f
+	f:SetSize(CW, FORM_H)
+	local top = rule(f, "hard")
+	top:SetPoint("TOPLEFT")
+	top:SetPoint("TOPRIGHT")
+	local function row(text, y)
+		local l = ptext(f, 12, "muted")
+		l:SetPoint("LEFT", f, "TOPLEFT", 0, -(y + 14))
+		l:SetText(text)
+		local line = rule(f, "soft")
+		line:SetPoint("TOPLEFT", 0, -(y + 28))
+		line:SetPoint("TOPRIGHT", 0, -(y + 28))
+	end
+	local races, classes = listOf(C.RACES, "Any race"), listOf(C.CLASSES, "Any class")
+	local starts, lengths = listOf(C.STARTS), listOf(C.LENGTHS)
+	f.lists = { race = races, class = classes, start = starts, length = lengths }
+
+	row("Target", 0)
+	f.race = dropdown(f, 98)
+	f.race:SetPoint("TOPLEFT", 52, -4)
+	f.race:SetScript("OnClick", function(self)
+		openMenu(self, races, choice.race, function(v) choice.race = v end)
+	end)
+	f.class = dropdown(f, CW - 52 - 98 - 6)
+	f.class:SetPoint("LEFT", f.race, "RIGHT", 6, 0)
+	f.class:SetScript("OnClick", function(self)
+		openMenu(self, classes, choice.class, function(v) choice.class = v end)
+	end)
+
+	row("When", 28)
+	f.start = dropdown(f, 98)
+	f.start:SetPoint("TOPLEFT", 52, -32)
+	f.start:SetScript("OnClick", function(self)
+		openMenu(self, starts, choice.start, function(v) choice.start = v end)
+	end)
+	f.length = dropdown(f, 84)
+	f.length:SetPoint("TOPRIGHT", 0, -32)
+	f.length:SetScript("OnClick", function(self)
+		openMenu(self, lengths, choice.length, function(v) choice.length = v end)
+	end)
+	local forText = ptext(f, 11, "muted", "CENTER", NUM)
+	forText:SetPoint("LEFT", f.start, "RIGHT", 0, 0)
+	forText:SetPoint("RIGHT", f.length, "LEFT", 0, 0)
+	forText:SetText("for")
+
+	row("Prize", 56)
+	f.prize = makeInput(f, 54, "0", 6)
+	f.prize:SetPoint("TOPLEFT", 52, -60)
+	f.prize:SetNumeric(true)
+	f.prize:SetScript("OnEnterPressed", f.prize.ClearFocus)
+	local g = ptext(f, 11, "gold", "LEFT", NUM)
+	g:SetPoint("LEFT", f.prize, "RIGHT", 4, 0)
+	g:SetText("g")
+	f.fair = control(f, 36)
+	f.fair:SetPoint("TOPRIGHT", 0, -60)
+	f.fair:SetScript("OnClick", function()
+		choice.fair = not choice.fair
+		UI.Refresh()
+	end)
+	f.fair:HookScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:AddLine("Fair fights only", 1, 1, 1)
+		GameTooltip:AddLine("On: grey kills (far below your level) don't count.", MUTED[1], MUTED[2], MUTED[3])
+		GameTooltip:AddLine("Either way, fair fights score more points.", MUTED[1], MUTED[2], MUTED[3])
+		GameTooltip:Show()
+	end)
+	f.fair:HookScript("OnLeave", GameTooltip_Hide)
+	local fl = ptext(f, 11, "ink", "RIGHT", NUM)
+	fl:SetPoint("RIGHT", f.fair, "LEFT", -8, 0)
+	fl:SetText("Fair fights only")
+
+	local go = pageButton(f, "START CONTEST", "gold")
+	go:SetPoint("BOTTOMRIGHT", 0, 0)
+	go:SetScript("OnClick", startContest)
+	go:HookScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:AddLine("Start the contest", 1, 1, 1)
+		GameTooltip:AddLine("Everyone running the addon gets a popup.", MUTED[1], MUTED[2], MUTED[3])
+		GameTooltip:AddLine("Killing blows on the targets score, with the", MUTED[1], MUTED[2], MUTED[3])
+		GameTooltip:AddLine("weekly board's points. You're the referee.", MUTED[1], MUTED[2], MUTED[3])
+		GameTooltip:Show()
+	end)
+	go:HookScript("OnLeave", GameTooltip_Hide)
+	f:Hide()
+end
+
+local function refreshForm()
+	local C = ns.Contest
+	if not contestForm then
+		buildForm()
+	end
+	local f = contestForm
+	local t0 = SG.now() + C.STARTS[choice.start][1]
+	local probe = { race = choice.race, class = choice.class }
+	setHead("NEW CONTEST", nil, ("%s  ·  %s to %s"):format(C.Name(probe), C.Clock(t0), C.Clock(t0 + C.LENGTHS[choice.length][1])))
+	actionBtn:SetLabel("CANCEL")
+	actionBtn.role = "gold"
+	actionBtn:Paint()
+	actionBtn:Show()
+	f.race.label:SetText(labelOf(f.lists.race, choice.race))
+	f.class.label:SetText(labelOf(f.lists.class, choice.class))
+	f.start.label:SetText(labelOf(f.lists.start, choice.start))
+	f.length.label:SetText(labelOf(f.lists.length, choice.length))
+	for _, b in ipairs({ f.race, f.class, f.start, f.length }) do
+		b:Paint()
+	end
+	f.fair.on = choice.fair
+	f.fair.label:SetText(choice.fair and "ON" or "OFF")
+	f.fair:Paint()
+	place(f, FORM_H)
+	footL:SetText("One contest at a time")
+end
+
+-- The CEO's header button: NEW CONTEST, CANCEL (the form), END NOW or CALL OFF.
+function UI.ContestAction()
+	local C = ns.Contest
+	if formOpen then
+		formOpen = false
+		hideMenu()
+		UI.Refresh()
+		return
+	end
+	local c = C.Current()
+	local s = c and C.State(c)
+	if s ~= "live" and s ~= "soon" then
+		formOpen = true
+		UI.Refresh()
+		return
+	elseif SG.demo then
+		SG.print("Demo mode: nothing is ended. /gnomes contest new shows the form.")
+		return
+	end
+	local dialog = StaticPopupDialogs.SMOKINGGNOMES_CONTEST_END or {
+		button1 = YES or "Yes", button2 = NO or "No", timeout = 0, whileDead = true, hideOnEscape = true,
+		OnAccept = function()
+			local _, text = ns.Contest.End()
+			SG.print(text)
+		end,
+	}
+	StaticPopupDialogs.SMOKINGGNOMES_CONTEST_END = dialog
+	if s == "live" then
+		dialog.text = ("End the %s now?\n\nKills from now on don't count. The winner is named in 2 minutes."):format(C.Name(c))
+	else
+		dialog.text = ("Call off the %s?\n\nIt hasn't started yet. Everyone gets a popup."):format(C.Name(c))
+	end
+	StaticPopup_Show("SMOKINGGNOMES_CONTEST_END")
+end
+
+-- /gnomes contest new: the form (the CEO; or a look at it in demo mode).
+function UI.ContestForm()
+	if not (SG.isCEO(SG.myName) or SG.demo) then
+		SG.print(SG.guildMaster and "Only the guild master (CEO) starts contests."
+			or "The guild roster hasn't loaded yet. Try again in a moment.")
+		return
+	end
+	formOpen = true
+	UI.ShowView("contest", true)
+end
+
+function UI.ConfirmContestPaid(id)
+	local c = SG.db.contests and SG.db.contests[id]
+	if not c then
+		return
+	elseif SG.demo then
+		SG.print("Demo mode: nothing is marked paid.")
+		return
+	end
+	local dialog = StaticPopupDialogs.SMOKINGGNOMES_CONTEST_PAID or {
+		button1 = YES or "Yes", button2 = NO or "No", timeout = 0, whileDead = true, hideOnEscape = true,
+		OnAccept = function(_, data)
+			local _, text = ns.Contest.MarkPaid(data)
+			SG.print(text)
+		end,
+	}
+	StaticPopupDialogs.SMOKINGGNOMES_CONTEST_PAID = dialog
+	dialog.text = ("Mark the %dg prize for the %s as paid to %s?\n\nThey get a popup to check their mailbox."):format(
+		c.prize, ns.Contest.Name(c), SG.shortName(c.winner))
+	StaticPopup_Show("SMOKINGGNOMES_CONTEST_PAID", nil, nil, id)
+end
+
+local function contestRow(r, rank, row, c, isMe, ceo)
+	setupRow(r, { rank = true, dot = true, c1W = 52, c2W = 40 }, ROW_H)
+	setRank(r, rank)
+	local e = SG.db.players[row.name]
+	local won = c.final == 1 and c.winner == row.name
+	local toPay = won and ceo and c.prize > 0 and c.paid ~= 1
+	setName(r, SG.shortName(row.name), e and e.class, won, toPay and "TO PAY" or nil)
+	r.c1:SetText(SG.points(row.q))
+	r.c2:SetText(row.n)
+	r.tipColor = ACCENT
+	r.tip = { SG.shortName(row.name), ("%s points from %d kill%s"):format(SG.points(row.q), row.n, row.n == 1 and "" or "s") }
+	local k = row.lastKill
+	if k then
+		r.tip[#r.tip + 1] = ("Last: %s (%s), %s"):format(k.victim, ns.Contest.VictimText(k.race, k.class), SG.ago(k.t))
+	end
+	if won then
+		r.tip[#r.tip + 1] = c.prize > 0 and ("Won the %dg prize%s"):format(c.prize, c.paid == 1 and ", paid" or "") or "Won"
+	end
+	if toPay then
+		r.contestPay = c.id
+		r.tip[#r.tip + 1] = "Click: the prize is mailed, mark it paid"
+	end
+	r.me = isMe
+	paintRowBg(r)
+end
+
+function UI.RefreshContest()
+	local C = ns.Contest
+	local ceo = SG.isCEO(SG.myName) or SG.demo -- demo mode shows the CEO's view
+	if formOpen and ceo then
+		refreshForm()
+		return
+	end
+	formOpen = false
+	hideMenu()
+	local c = C.Current()
+	local s = c and C.State(c)
+	if not c then
+		setHead("CONTEST", nil, "The CEO's hunts: he picks the targets, the time and the prize.")
+	else
+		local sub = C.Name(c) .. "  ·  " .. (c.fair == 1 and "fair fights" or "every kill")
+		if c.prize > 0 then
+			sub = sub .. ("  ·  prize |cff%s%dg|r"):format(hex(T.gold), c.prize)
+		end
+		setHead("CONTEST", nil, sub)
+	end
+	if ceo then
+		local label, role = "NEW CONTEST", "gold"
+		if s == "live" then
+			label, role = "END NOW", "red"
+		elseif s == "soon" then
+			label, role = "CALL OFF", "red"
+		end
+		actionBtn:SetLabel(label)
+		actionBtn.role = role
+		actionBtn:Paint()
+		actionBtn:Show()
+	end
+	pvpSwitch.paint()
+	place(pvpSwitch, 16)
+	cursor = cursor + 12
+	if not c then
+		empty:SetText(ceo and "No contest on.\n\nNEW CONTEST starts one: pick a race\nand a class, the time and a prize."
+			or "No contest on.\n\nThe CEO starts them.")
+		empty:Show()
+		return
+	end
+
+	local list, total = C.Board(c)
+	local now = SG.now()
+	local myRank
+	for i, row in ipairs(list) do
+		if row.name == SG.myName then
+			myRank = i
+		end
+	end
+	if #list == 0 then
+		local how = ("Kill %s in the open\nworld to score."):format(C.Targets(c))
+		if s == "soon" then
+			empty:SetText(("Starts at %s.\n\n%s"):format(C.Clock(c.start), how))
+		elseif s == "live" then
+			empty:SetText("No kills yet.\n\n" .. how)
+		else
+			empty:SetText("Nobody scored.")
+		end
+		empty:Show()
+	else
+		setHeads({ c0 = "NO.", name = "EMPLOYEE", nameX = 24, c1 = "POINTS", c1W = 52, c2 = "KILLS", c2W = 40 })
+		local off = firstRow(#list, PAGE_ROWS)
+		for i = 1, PAGE_ROWS do
+			local row = list[off + i]
+			if row then
+				contestRow(rows[i], off + i, row, c, row.name == SG.myName, ceo)
+				place(rows[i])
+			end
+		end
+		if myRank and (myRank <= off or myRank > off + PAGE_ROWS) then
+			contestRow(rows[MAX_ROWS], myRank, list[myRank], c, true, ceo)
+			place(rows[MAX_ROWS], nil, 6)
+		end
+	end
+
+	if s == "soon" then
+		footL:SetText("Starts in " .. SG.duration(c.start - now))
+	elseif s == "live" then
+		footL:SetText("Ends in " .. SG.duration(c.stop - now))
+	elseif c.final ~= 1 then
+		footL:SetText("Ended " .. C.Clock(c.stop) .. ", winner soon")
+	elseif c.prize > 0 and c.winner ~= "" then
+		footL:SetText(("Ended %s  ·  prize %s"):format(C.Clock(c.stop), c.paid == 1 and "paid" or "to pay"))
+	else
+		footL:SetText("Ended " .. C.Clock(c.stop))
+	end
+	footR:SetText(("Company: |cff%s%d|r kill%s"):format(hex(T.ink), total, total == 1 and "" or "s"))
+end
+
 end
 
 -- Self-contained sections (font preview, demo mode, weekly memo) each sit in a do-block so their
@@ -2894,6 +3580,11 @@ local DEMO_ZONES = {
 }
 local DEMO_GNOMES = { "Fizzwick Cogsprocket", "Tinkerbolt Fuzzlebrass", "Nibsy Tinkertop", "Bixby Thistlecog",
 	"Wizzle Sparkgear", "Pockets Gearloose", "Dabble Copperspring", "Twitch Boltbuckle" }
+local DEMO_RECRUITS = { "Brakkas Ironhide", "Ugrash Bonecleaver", "Tazjin Hexwalker", "Morga Ashfang", "Kelthos Duskbane",
+	"Zarja Tidecaller", "Grubnak Stonefist", "Shaela Bloodmoon", "Vorn Grimhowl", "Ishka Venomtongue", "Raztik Sparkfuse",
+	"Mordhal Gravesong", "Druzka Wolfsbane", "Thalgrim Coldsnap", "Nezra Swiftclaw", "Orrak Thundermaw", "Halana Dawnhoof",
+	"Krogg Ironbelly", "Ziva Nightshade", "Baltur Rageborn", "Yazmira Spiritsong", "Gorvash Skullrend", "Teshka Embermane",
+	"Muzgal Bonegnaw", "Sylvra Ashwhisper", "Drogath Blackmaw" }
 
 local function demoEntry(row, cur, now, cm, cf)
 	local q = function(points) return math.floor(points * 4 + 0.5) end
@@ -2989,6 +3680,71 @@ local function buildDemoDB()
 		["Fizzlebang Copperpot"] = { class = "WARRIOR", race = "Dwarf", sex = 2, t = now },
 		["Nuttlebee Fizzlenob"] = { class = "PRIEST", race = "Human", sex = 3, t = now },
 	}
+
+	-- Recruiting race (Report, Hiring): three goals, four officers with recruits, two of
+	-- them waiting for the CEO, one struck and one who left.
+	local ceo = SG.guildMaster or DEMO_STAFF[1][1]
+	db.hiring = { start = now - 12 * 86400, by = ceo, u = now - 12 * 86400, goals = {
+		{ n = 10, gold = 100, winner = "", paid = 0 }, { n = 25, gold = 250, winner = "", paid = 0 },
+		{ n = 50, gold = 500, winner = "", paid = 0 } } }
+	db.hires = {}
+	local nr = 0
+	local function recruit(by, kind, ago)
+		nr = nr + 1
+		local name, joined = DEMO_RECRUITS[nr], now - math.floor(ago)
+		local h = { recruit = name, recruiter = by, joined = joined, left = 0, alt = 0, again = 0,
+			verdict = 0, vt = 0, vby = "", u = joined }
+		if kind == "hired" or kind == "struck" then
+			h.verdict, h.vby = kind == "hired" and 1 or 2, ceo
+			h.vt = math.min(now - 600, joined + ns.Hiring.TRIAL + 3 * 3600)
+		elseif kind == "left" then
+			h.left = joined + 2 * 86400
+		end
+		h.u = math.max(h.u, h.vt, h.left)
+		db.hires[name] = h
+	end
+	-- officer, approved, on trial, waiting for the CEO
+	local race = { { DEMO_STAFF[1][1], 8, 1, 1 }, { SG.myName, 6, 1, 0 }, { DEMO_STAFF[6][1], 3, 0, 0 },
+		{ DEMO_STAFF[2][1], 1, 2, 1 } }
+	for i, o in ipairs(race) do
+		for j = 1, o[2] do
+			recruit(o[1], "hired", (11.8 - j * 0.45 - i * 0.1) * 86400)
+		end
+		for j = 1, o[3] do
+			recruit(o[1], "trial", (1 + j * 1.5 + i * 0.3) * 86400)
+		end
+		for j = 1, o[4] do
+			recruit(o[1], "review", (8 + j + i * 0.2) * 86400)
+		end
+	end
+	recruit(DEMO_STAFF[3][1], "struck", 10 * 86400)
+	recruit(DEMO_STAFF[4][1], "left", 6 * 86400)
+
+	-- A contest running (PvP, Contest): Night Elf Druids, fair fights only, 100g, three
+	-- hours from 1h 37m ago. The CEO's own kill counts for the company only.
+	local cstart = now - 97 * 60
+	db.contests = { demo = { id = "demo", race = "NightElf", class = "DRUID", fair = 1, start = cstart,
+		stop = cstart + 3 * 3600, prize = 100, by = "Head Office", winner = "", final = 0, paid = 0, u = cstart } }
+	db.ckills = {}
+	local druids = { "Thalindra Moonwhisper", "Elarion Starbough", "Sylvaen Dawnleaf", "Maelis Thornwood", "Ilyara Swiftbrook" }
+	local nk = 0
+	local function ck(killer, pts, ago)
+		nk = nk + 1
+		local id = "demo-k" .. nk
+		db.ckills[id] = { id = id, contest = "demo", killer = killer, t = now - ago, victim = druids[(nk % #druids) + 1],
+			race = "NightElf", class = "DRUID", pts = pts }
+	end
+	for i, pts in ipairs({ 5, 5, 5, 5, 5, 4 }) do
+		ck(DEMO_STAFF[1][1], pts, (90 - i * 13) * 60) -- 7.25 points
+	end
+	for i, pts in ipairs({ 5, 4, 5, 4, 5, 4 }) do
+		ck(SG.myName, pts, (85 - i * 12) * 60) -- 6.75
+	end
+	for i, pts in ipairs({ 5, 5, 4 }) do
+		ck(DEMO_STAFF[2][1], pts, (70 - i * 15) * 60) -- 3.5
+	end
+	ck(DEMO_STAFF[6][1], 5, 20 * 60)
+	ck("Head Office", 5, 40 * 60)
 	return db
 end
 
@@ -3173,7 +3929,7 @@ local function buildMemo()
 	-- The CEO's pay list (name and amount per line, then a total); officers get a note.
 	memo.offCap = memoCaption("CEO TO-DO")
 	memo.payRows = {}
-	for i = 1, MEMO_PAY_ROWS + MEMO_SPY_ROWS + 2 do -- salaries, spy rewards, the bonus, the total
+	for i = 1, MEMO_PAY_ROWS + MEMO_SPY_ROWS + 4 do -- salaries, spy rewards, the bonus, recruiting and contest prizes, the total
 		local nm = ptext(memo, 11, "ink", "LEFT")
 		local amt = ptext(memo, 11, "gold", "RIGHT", NUM)
 		memo.payRows[i] = { name = nm, amt = amt }
@@ -3182,6 +3938,12 @@ local function buildMemo()
 	memo.off = ptext(memo, 11, "ink", "LEFT")
 	memo.off:SetWordWrap(true)
 	memo.off:SetWidth(inner)
+
+	-- The CEO's staff report: who runs the addon, who's new, who's missing.
+	memo.staffCap = memoCaption("STAFF")
+	memo.staff = ptext(memo, 11, "ink", "LEFT")
+	memo.staff:SetWordWrap(true)
+	memo.staff:SetWidth(inner)
 
 	memo.note = ptext(memo, 10, "muted", "LEFT", NUM)
 	memo.note:SetPoint("BOTTOMLEFT", 16, 16)
@@ -3256,8 +4018,15 @@ local function memoData()
 	-- Spy rewards the CEO still has to pay (any week).
 	if d.role == "ceo" then
 		d.spies = ns.Bounty.Unpaid()
+		d.hirePrize = ns.Hiring.Unpaid()  -- a recruiting goal won and not paid yet
+		d.hires = ns.Hiring.ToApprove()   -- officers' recruits waiting for a verdict
+		d.contestPrize = ns.Contest.Unpaid() -- a contest won and its prize not paid yet
 	end
 	local weekEnd = SG.now() + SG.secondsUntilReset() - 7 * 86400
+	-- The CEO: how the addon is spreading through the guild (not in demo mode).
+	if d.role == "ceo" and not SG.demo then
+		d.staff = ns.Sync.Staff(weekEnd - 7 * 86400, weekEnd)
+	end
 	d.got = {}
 	local at = (ns.Awards.Store().at) or {}
 	for id, t in pairs(at) do
@@ -3336,9 +4105,19 @@ local function payList(d)
 	elseif d.bonus then
 		notes[#notes + 1] = ("No Employee of the Week bonus set. |cff%s/gnomes prize 50|r sets one."):format(acc)
 	end
+	local g = d.hirePrize
+	if g then
+		items[#items + 1] = { SG.shortName(g.winner) .. "  (recruiting)", g.gold * 10000, true }
+		cmds[#cmds + 1] = "/gnomes hiring paid"
+	end
+	local cp = d.contestPrize
+	if cp then
+		items[#items + 1] = { SG.shortName(cp.winner) .. "  (contest)", cp.prize * 10000, true }
+		cmds[#cmds + 1] = "/gnomes contest paid"
+	end
 	local spies, extra = d.spies or {}, 0
 	for _, u in ipairs(spies) do
-		if u.copper > 0 and #items < MEMO_PAY_ROWS + MEMO_SPY_ROWS + 1 and extra < MEMO_SPY_ROWS then
+		if u.copper > 0 and #items < MEMO_PAY_ROWS + MEMO_SPY_ROWS + 3 and extra < MEMO_SPY_ROWS then
 			items[#items + 1] = { SG.shortName(u.c.claimer) .. "  (spy: " .. u.b.target:match("^(%S+)") .. ")", u.copper, true }
 			extra = extra + 1
 		end
@@ -3362,6 +4141,15 @@ local function payList(d)
 	end
 	if #spies > 0 then
 		notes[#notes + 1] = "Spy rewards: once mailed, click each TO PAY case on the Spies tab."
+	end
+	local hires = d.hires or {}
+	if #hires > 0 then
+		local names = {}
+		for i = 1, math.min(#hires, 3) do
+			names[i] = ("%s (%s)"):format(firstName(hires[i].recruit), firstName(hires[i].recruiter))
+		end
+		notes[#notes + 1] = ("Hires to approve: %s%s. Report tab, Hiring."):format(table.concat(names, ", "),
+			#hires > 3 and (" and %d more"):format(#hires - 3) or "")
 	end
 	return items, notes, total
 end
@@ -3514,6 +4302,40 @@ function UI.ShowMemo()
 		y = y - 10
 	end
 
+	-- The CEO: how the addon is spreading through the guild.
+	memo.staffCap:Hide()
+	memo.staff:Hide()
+	local s = d.staff
+	if s and s.total > 0 then
+		local function names(list)
+			local out = {}
+			for i = 1, math.min(#list, 5) do
+				out[i] = SG.shortName(list[i])
+			end
+			return table.concat(out, ", ") .. (#list > 5 and (" and %d more"):format(#list - 5) or "")
+		end
+		local gold, acc, muted = hex(T.gold), hex(T.accent), hex(T.muted)
+		local lines = { ("|cff%s%d of %d|r run the addon."):format(gold, s.have, s.total) }
+		if #s.new > 0 then
+			lines[#lines + 1] = ("|cff%sNew last week (%d):|r %s."):format(acc, #s.new, names(s.new))
+		elseif s.since then
+			lines[#lines + 1] = ("|cff%sNew staff are counted from %s on.|r"):format(muted, (date("%d %b", s.since):gsub("^0", "")))
+		else
+			lines[#lines + 1] = ("|cff%sNew last week:|r none."):format(muted)
+		end
+		if #s.missing > 0 then
+			lines[#lines + 1] = ("|cff%s%s (%d):|r %s."):format(muted,
+				s.recent and "Played this week, not on it yet" or "Not on it yet", #s.missing, names(s.missing))
+		end
+		lines[#lines + 1] = ("|cff%s/gnomes who lists everyone.|r"):format(muted)
+		caption(memo.staffCap)
+		memo.staff:SetText(table.concat(lines, "\n"))
+		memo.staff:ClearAllPoints()
+		memo.staff:SetPoint("TOPLEFT", 16, y)
+		memo.staff:Show()
+		y = y - math.ceil(memo.staff:GetStringHeight()) - 14
+	end
+
 	memo:SetHeight(40 - y)
 	memo:Show()
 end
@@ -3570,6 +4392,10 @@ function UI.ShowView(view, show)
 	end
 	if mode == "mine" or mode == "awards" then
 		labView = mode
+	elseif mode == "week" or mode == "all" or mode == "hiring" then
+		boardPeriod = mode -- the Report tab comes back to it
+	elseif mode == "pvp" or mode == "zones" or mode == "contest" then
+		pvpView = mode -- and the PvP tab to this
 	end
 	frame:Show()
 	UI.Refresh()
@@ -3675,6 +4501,7 @@ function UI.Toast(e, info)
 				note = LAB_NOTES[math.random(#LAB_NOTES)]
 			end
 		end
+		note = info.contest or note -- a contest running: where this kill leaves me
 	end
 	UI.Notice(main, color, table.concat(parts, "  ·  ") .. (info.test and "  (test)" or ""), note)
 end

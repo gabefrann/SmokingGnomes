@@ -805,15 +805,23 @@ end
 
 -- Returns true when resolved (gnome or not), false when the race is still unreadable.
 local function resolve(p)
-	local ok, _, _, _, race, _, name, realm = call(GetPlayerInfoByGUID, p.target)
+	local ok, _, class, _, race, _, name, realm = call(GetPlayerInfoByGUID, p.target)
 	race = ok and str(race)
 	if not race then
 		return false
 	end
-	name = str(name)
+	name, class = str(name), str(class)
 	logKill("party kill by %s: %s (%s)", p.kind, tostring(name), race)
 	if p.kind ~= "group" then
 		SG.diag.last = { t = SG.now(), name = name or "?", race = race, counted = race == "Gnome" }
+	end
+	-- A contest running for this race or class? My killing blows (or my pet's) score in it.
+	local contest, ckill
+	if p.kind ~= "group" and not HORDE_RACES[race] then
+		contest, ckill = ns.Contest.OnKill({ victim = name, race = race, class = class or "", level = p.level, myLevel = p.myLevel })
+		if contest then
+			logKill("contest kill: %s (%s %s)", tostring(name), race, tostring(class))
+		end
 	end
 	if race == "Gnome" then
 		local info = { victim = name, realm = str(realm), zone = p.zone, assist = p.kind == "group" }
@@ -822,10 +830,14 @@ local function resolve(p)
 			info.points = SG.killPoints(p.myLevel, p.level)
 			logKill("points: %s (level %s vs your %s)", SG.points(info.points), tostring(p.level or "?"), tostring(p.myLevel or "?"))
 		end
+		info.contest = contest and ns.Contest.StandingLine(contest) -- under the kill popup
 		SG.recordKill(info)
 	elseif p.kind ~= "group" and not HORDE_RACES[race] then
 		logKill("alliance kill counted: %s (%s)", tostring(name), race)
 		SG.recordPvpKill()
+		if contest then
+			ns.Contest.KillNotice(contest, ckill)
+		end
 	end
 	-- Recall Notices can name any player, gnome or not.
 	ns.Bounty.OnKill(p.target, name, str(realm), p.zone, p.kind)
@@ -1235,9 +1247,15 @@ local function scanRoster()
 	if not n or n == 0 then
 		return
 	end
-	local roster, online = {}, {}
+	local roster, online, active, alts = {}, {}, {}, {}
+	-- An alt by its guild rank ("Alt", "Alts") or public note ("Zazzin's alt"); not "Alterac".
+	local function looksAlt(s)
+		s = SG.str(s)
+		return s ~= nil and (" " .. s:lower() .. " "):find("[^%a]alts?[^%a]") ~= nil
+	end
+	local lastOnline = GetGuildRosterLastOnline
 	for i = 1, n do
-		local ok2, name, _, rankIndex, _, _, _, _, _, isOnline = call(GetGuildRosterInfo, i)
+		local ok2, name, rankName, rankIndex, _, _, _, note, _, isOnline = call(GetGuildRosterInfo, i)
 		local full = ok2 and SG.fullName(name)
 		rankIndex = ok2 and num(rankIndex)
 		if full and rankIndex then
@@ -1246,11 +1264,28 @@ local function scanRoster()
 			if rankIndex == 0 then
 				SG.guildMaster = full
 			end
+			-- Played in the last 7 days (online now counts).
+			if isOnline then
+				active[full] = true
+			elseif lastOnline then
+				local ok3, years, months, days = call(lastOnline, i)
+				if ok3 and (num(years) or 0) == 0 and (num(months) or 0) == 0 and (num(days) or 99) < 7 then
+					active[full] = true
+				end
+			end
+			if looksAlt(rankName) or looksAlt(note) then
+				alts[full] = true
+			end
 		end
 	end
 	SG.roster = roster
 	SG.rosterOnline = online
+	SG.rosterActive = lastOnline and active or nil -- nil: this client can't tell who played lately
+	SG.rosterAlts = alts
 	ns.Bounty.OnRoster()
+	if ns.Hiring then
+		ns.Hiring.OnRoster() -- new names: who invited them (the recruiting race)
+	end
 end
 
 -- Shown once at login, after guildmates' numbers have had time to sync:
@@ -1315,6 +1350,16 @@ local HELP = {
 	"/gnomes payroll paid  CEO: mark last week's payroll as paid (employees get a popup)",
 	"/gnomes payroll cap <gold>  CEO: the most payroll may cost in a week (0 for no cap)",
 	"/gnomes company  the company rules; the CEO changes them: officers 3, payroll on/off, scale 50, cap 25, announce on/off",
+	"/gnomes hiring  the officers' recruiting race (Report tab, Hiring)",
+	"/gnomes hiring goal <recruits> <gold>  CEO: add a goal, like 10 100 (first to 10 recruits wins 100g); the first one starts the race",
+	"/gnomes hiring remove <recruits>  CEO: remove a goal nobody has won",
+	"/gnomes hiring start <days>  CEO: count officers' invites from that many days back (0-14), until a goal is won",
+	"/gnomes hiring approve | strike <name>  CEO: count a recruit after their 7 days, or strike one (an alt, not a real recruit)",
+	"/gnomes hiring paid  CEO: mark the latest recruiting prize as paid",
+	"/gnomes contest  the guild master's contests (PvP tab, Contest); the CEO starts one there",
+	"/gnomes contest new  CEO: the form to start one (targets, time, prize)",
+	"/gnomes contest end  CEO: end the running contest now (or call off one that hasn't started)",
+	"/gnomes contest paid  CEO: mark the latest contest prize as paid",
 	"/gnomes spies  list suspected corporate spies",
 	"/gnomes spy <full name> [gold]  officers: report a corporate spy, e.g. Legs Dogman 50g (or target the player)",
 	"/gnomes spy cancel <name>  officers: withdraw your report",
@@ -1336,6 +1381,8 @@ local HELP = {
 	"/gnomes test gank  show a fake spotted gnome",
 	"/gnomes test commendation  show a fake commendation popup",
 	"/gnomes test eotw  show the weekly Employee of the Week guild chat line (not posted)",
+	"/gnomes test hiring  what the recruiting race reads from the guild log, and a New hire popup (nothing is sent)",
+	"/gnomes test contest  show a fake contest kill popup",
 	"/gnomes check  self-test the anti-tamper signing",
 }
 
@@ -1489,6 +1536,50 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 	elseif cmd == "paid" then
 		local ok, text = ns.Hall.MarkPaid()
 		SG.print(text)
+	elseif cmd == "hiring" or cmd == "hire" or cmd == "hr" or cmd == "recruiting" then
+		-- The officers' recruiting race. Everyone: the board. The CEO: goals, start, verdicts, prizes.
+		local rest = (msg or ""):match("^%s*%S+%s*(.-)%s*$") or ""
+		local sub, arg = rest:match("^(%S*)%s*(.*)$")
+		sub = (sub or ""):lower()
+		local H, ok, text = ns.Hiring, nil, nil
+		if sub == "goal" then
+			local n, gold = arg:match("^(%d+)%s+(%d+)")
+			ok, text = H.SetGoal(n, gold)
+		elseif sub == "remove" then
+			ok, text = H.RemoveGoal(arg:match("^(%d+)"))
+		elseif sub == "start" then
+			ok, text = H.SetStart(arg:match("^(%d+)") or (arg == "" and 0) or -1)
+		elseif sub == "approve" or sub == "strike" then
+			if arg == "" then
+				ok, text = false, ("Usage: /gnomes hiring %s <name>"):format(sub)
+			elseif sub == "approve" then
+				ok, text = H.Approve(arg)
+			else
+				ok, text = H.Strike(arg)
+			end
+		elseif sub == "paid" then
+			ok, text = H.MarkPaid()
+		else
+			ns.UI.ShowView("hiring", true)
+			return
+		end
+		SG.print(text)
+	elseif cmd == "contest" or cmd == "contests" then
+		-- The guild master's contests. Everyone: the board. The CEO: end one early, mark a prize paid.
+		local sub = ((msg or ""):match("^%s*%S+%s+(%S+)") or ""):lower()
+		local ok, text
+		if sub == "new" then
+			ns.UI.ContestForm()
+			return
+		elseif sub == "end" or sub == "stop" or sub == "cancel" then
+			ok, text = ns.Contest.End()
+		elseif sub == "paid" then
+			ok, text = ns.Contest.MarkPaid()
+		else
+			ns.UI.ShowView("contest", true)
+			return
+		end
+		SG.print(text)
 	elseif cmd == "who" then
 		-- Guild master, officers and dev builds: who has the addon, and who doesn't yet.
 		local officer = SG.IsOfficer(SG.myName)
@@ -1578,6 +1669,24 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		SG.print(SG.pretendFranchise and "Test: acting as another guild's member (default rules). /gnomes test franchise again to stop."
 			or "Test over: back to your own guild's rules.")
 		ns.UI.Refresh()
+	elseif cmd == "test" and SG.RELEASE == "dev" and (msg or ""):lower():find("staff", 1, true) then
+		-- Dev builds only: the CEO memo's Staff numbers, printed for anyone to check.
+		local weekEnd = SG.now() + SG.secondsUntilReset() - 7 * 86400
+		local s = ns.Sync.Staff(weekEnd - 7 * 86400, weekEnd)
+		if not s then
+			SG.print("The guild roster hasn't loaded yet. Try again in a moment.")
+			return
+		end
+		SG.print(("Staff, as the CEO's memo shows it: %d of %d run the addon."):format(s.have, s.total))
+		print("  New last week: " .. (#s.new > 0 and table.concat(s.new, ", ")
+			or (s.since and ("counted from " .. (date("%d %b", s.since):gsub("^0", "")) .. " on") or "none")))
+		print(("  %s (%d): %s"):format(s.recent and "Played this week, not on it yet" or "Not on it yet",
+			#s.missing, #s.missing > 0 and table.concat(s.missing, ", ") or "nobody"))
+	elseif cmd == "test" and (msg or ""):lower():find("contest", 1, true) then
+		ns.Contest.Test()
+	elseif cmd == "test" and (msg or ""):lower():find("hiring", 1, true) then
+		-- What the recruiting race reads from the guild log, and a "New hire" popup. Nothing is sent.
+		ns.Hiring.Debug()
 	elseif cmd == "test" and (msg or ""):lower():find("eotw", 1, true) then
 		-- Shows the weekly guild chat line in your own chat frame only.
 		local h = ns.Hall.Week(SG.weekId() - 7) or { winner = SG.myName, n = 7, prize = 0 }
@@ -1705,6 +1814,8 @@ f:SetScript("OnEvent", function(_, event, ...)
 		ns.Gank.Init()
 		ns.Sync.Start()
 		ns.Hall.Start()
+		ns.Hiring.Start()
+		ns.Contest.Init()
 		-- Commendations: the first pass awards what saved data already proves, quietly.
 		-- After that, the ticker picks up ones that arrive by sync (Employee of the Week,
 		-- spy bounties, numbers restored from the guild).
@@ -1714,6 +1825,8 @@ f:SetScript("OnEvent", function(_, event, ...)
 			resolvePending()
 			ns.Awards.Check()
 			ns.Payroll.Remind() -- the CEO's pay to-do, once per session per week
+			ns.Hiring.Remind() -- the CEO's recruiting to-do: hires to approve, a prize to pay
+			ns.Contest.Tick() -- contest start popups; the CEO's copy names winners
 			ns.UI.Refresh()
 		end)
 	elseif event == "PARTY_KILL" then
