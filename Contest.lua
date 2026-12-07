@@ -400,7 +400,7 @@ local function share(c)
 	ns.Sync.MarkHeard("contest", c.id, c.u)
 	ns.Sync.Enqueue("contest", c.id, true, true)
 	news(old, c)
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 function Contest.Receive(raw, sig)
@@ -418,7 +418,7 @@ function Contest.Receive(raw, sig)
 	end
 	contests()[c.id] = c
 	news(old, c)
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 function Contest.ReceiveKill(raw, sig)
@@ -431,7 +431,7 @@ function Contest.ReceiveKill(raw, sig)
 		return
 	end
 	kills()[k.id] = k
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 -- Contests of the last two weeks (and any prize still unpaid), and their kills made after
@@ -491,7 +491,7 @@ function Contest.OnKill(info)
 	kills()[k.id] = k
 	ns.Sync.MarkHeard("ckill", k.id, 1)
 	ns.Sync.Enqueue("ckill", k.id, true, true)
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	return c, k
 end
 

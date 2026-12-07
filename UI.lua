@@ -2806,6 +2806,23 @@ local function hidePage()
 	end
 end
 
+-- For data that changes on its own (sync, kills, timers): a redraw on the next frame,
+-- and at most two a second, since records from guildmates can arrive in bursts.
+do
+	local booked, last = false, 0
+	function UI.RefreshSoon()
+		if booked or not frame or not frame:IsShown() then
+			return
+		end
+		booked = true
+		C_Timer.After(math.max(0, last + 0.5 - GetTime()), function()
+			booked = false
+			last = GetTime()
+			UI.Refresh()
+		end)
+	end
+end
+
 function UI.Refresh()
 	if not frame or not frame:IsShown() then
 		return
@@ -4617,22 +4634,14 @@ local function onUnitTooltip(tt, data)
 	-- Every guild member gets the line, addon or not: their title from their numbers if
 	-- we have them, else Unpaid Intern (or CEO for the guild master).
 	local e = SG.db.players[full]
-	local member = e ~= nil or (SG.roster and SG.roster[full] ~= nil)
-	if not member and SG.roster then
-		for rosterName in pairs(SG.roster) do
-			if SG.sameName(rosterName, full) then
-				member = true
-				break
-			end
-		end
-	end
+	local member = e ~= nil or SG.rosterRank(full) ~= nil
 	if member then
 		tt:AddLine(SG.jobTitle(full, SG.honorCount(e)) .. " at Smoking Gnomes Inc.", ACCENT[1], ACCENT[2], ACCENT[3])
 		local awards = ns.Awards.TooltipLine(e)
 		if awards then
 			tt:AddLine(awards, GOLD[1], GOLD[2], GOLD[3])
 		end
-		if full == SG.lastWeekWinner() then
+		if full == SG.recentWinner() then
 			tt:AddLine(STAR .. " Employee of the Week", GOLD[1], GOLD[2], GOLD[3])
 		end
 	end

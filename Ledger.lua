@@ -280,7 +280,7 @@ function Ledger.Receive(raw, sig)
 		if not mine and SG.db.settings.guildHarvests and SG.now() - k.t < FRESH then
 			mateKill(k)
 		end
-		ns.UI.Refresh()
+		ns.UI.RefreshSoon()
 	end
 end
 

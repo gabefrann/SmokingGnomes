@@ -736,7 +736,7 @@ function Gank.Toggle(state)
 	if state then
 		Gank.ScanNameplates()
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	SG.print(state and "Gank mode on. Gnomes you see are called out and listed, along with gnomes your group targets and guildmates in this zone spot. Click a name to target it (within about 100 yards)."
 		or "Gank mode off.")
 end
@@ -777,6 +777,9 @@ function Gank.Init()
 	f:RegisterEvent("UNIT_TARGET")
 	f:RegisterEvent("GROUP_ROSTER_UPDATE")
 	f:SetScript("OnEvent", function(_, event, unit)
+		if (event == "UNIT_TARGET" or event == "GROUP_ROSTER_UPDATE") and not isOn() then
+			return -- groupmates' targets only matter in gank mode (UNIT_TARGET fires a lot in raids)
+		end
 		if event == "UNIT_TARGET" then
 			unit = SG.str(unit)
 			if unit then

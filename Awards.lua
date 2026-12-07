@@ -348,7 +348,7 @@ function Awards.Check(info)
 		e.u = math.max(SG.now(), e.u or 0)
 		SG.seal(e)
 		ns.Sync.Queue()
-		ns.UI.Refresh()
+		ns.UI.RefreshSoon()
 	end
 end
 

@@ -40,7 +40,7 @@ local SG, Awards = ns.SG, ns.Awards
 
 local popups = {}
 ns.UI = { Notice = function(main, _, sub, note) popups[#popups + 1] = { main = main, sub = sub, note = note } end,
-	Refresh = noop, Toast = noop }
+	Refresh = noop, RefreshSoon = noop, Toast = noop }
 ns.Hall = { List = function() return SG.testHall or {} end }
 ns.Bounty = { CompletedBy = function() return SG.testSpies or 0 end, OnKill = noop }
 ns.Ledger = { Record = noop }

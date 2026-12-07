@@ -200,7 +200,7 @@ function Payroll.Receive(raw, sig)
 	if not old and SG.now() - p.u < 7 * 86400 then
 		notifyMine(p)
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 ---------------------------------------------------------------------------
@@ -236,7 +236,7 @@ function Payroll.MarkPaid()
 	db()[week] = p
 	ns.Sync.MarkHeard("payroll", tostring(week), p.u)
 	ns.Sync.Enqueue("payroll", tostring(week), true, true)
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	return true, ("Payroll for the week ending %s marked paid: %d employee%s, %s in total."):format(
 		ns.Hall.WeekLabel(week), paidRows, paidRows == 1 and "" or "s", SG.money(total))
 end
@@ -413,7 +413,7 @@ function Company.Receive(raw, sig)
 	if old and SG.now() - c.u < 600 then
 		SG.print(("%s updated the company rules. /gnomes company shows them."):format(SG.shortName(c.by)))
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 -- The guild master changes one rule; everyone online gets it at once, others at login.
@@ -438,7 +438,7 @@ function Company.Set(key, value)
 	SG.db.company = c
 	ns.Sync.MarkHeard("company", "1", c.u)
 	ns.Sync.Enqueue("company", "1", true, true)
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	return true
 end
 

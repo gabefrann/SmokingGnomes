@@ -1,5 +1,7 @@
-# Every push to main: the Lua files must compile under Lua 5.1 (the game's version) and the
-# Commendations tests must pass. The release build runs the same check before publishing.
+# Every push to main: the Lua files must compile under Lua 5.1 (the game's version), the
+# Commendations tests must pass, and the whole addon must run in simulated game clients
+# (tests/sim.lua): login, sync, every window, contests, the recruiting race. The release
+# build runs the same check before publishing.
 name: Check
 
 on:
@@ -22,3 +24,4 @@ jobs:
           sudo apt-get install -y -qq lua5.1
           luac5.1 -p *.lua
           lua5.1 tests/awards_test.lua .
+          lua5.1 tests/client_test.lua .

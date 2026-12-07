@@ -649,7 +649,7 @@ function SG.recordKill(info)
 	if not info.test and not info.assist then
 		ns.Awards.Check(info) -- after the kill popup
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	if not info.test then
 		ns.Sync.Queue()
 	end
@@ -663,7 +663,7 @@ function SG.recordPvpKill()
 	e.u = SG.now()
 	SG.seal(e)
 	ns.Awards.Check()
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	ns.Sync.Queue()
 end
 
@@ -737,7 +737,12 @@ local function noteLevel(unit)
 				end
 			end
 		end
-		levels[guid] = { level = level, t = now }
+		local seen = levels[guid]
+		if seen then
+			seen.level, seen.t = level, now
+		else
+			levels[guid] = { level = level, t = now }
+		end
 	end
 end
 SG.noteLevel = noteLevel
@@ -894,6 +899,7 @@ end
 
 local HELP_WINDOW = 6  -- seconds allowed between the death and your honor
 local SETTLE = 1.5     -- wait so a party kill (killing blow, group assist) is credited first
+local DEATH_KEEP = 15  -- deaths older than this can't be matched to honor any more
 local TARGET_MEMORY = 30
 local deaths = {}      -- recent player deaths near you
 local lastHonor = 0
@@ -915,7 +921,7 @@ local function matchHelped()
 	end
 	for i = #deaths, 1, -1 do
 		local d = deaths[i]
-		if now - d.t > 60 then
+		if now - d.t > DEATH_KEEP then
 			table.remove(deaths, i)
 		elseif not d.done and math.abs(lastHonor - d.t) <= HELP_WINDOW then
 			local name, guid, race = d.name, d.guid, d.race
@@ -949,7 +955,7 @@ end
 local function onUnitDied(guid)
 	local now = SG.now()
 	for i = #deaths, 1, -1 do
-		if now - deaths[i].t > 60 then
+		if now - deaths[i].t > DEATH_KEEP then
 			table.remove(deaths, i)
 		end
 	end
@@ -966,7 +972,11 @@ local function onUnitDied(guid)
 		deaths[#deaths + 1] = { t = now, guid = guid, race = race, name = name }
 		logKill("death: %s (%s)", tostring(name), tostring(race))
 	end
-	C_Timer.After(SETTLE, matchHelped)
+	-- Honor that came first is matched here; honor that comes later matches on arrival.
+	-- (Saves a timer for every mob that dies in a dungeon.)
+	if now - lastHonor <= HELP_WINDOW then
+		C_Timer.After(SETTLE, matchHelped)
+	end
 end
 
 local function onHonor(event, text)
@@ -1058,6 +1068,16 @@ function SG.lastWeekWinner()
 		end
 	end
 	return best, SG.points(bestP), bestP, bestN
+end
+
+-- The same winner's name, remembered for a few seconds: unit tooltips ask on every hover.
+local winnerCache = {}
+function SG.recentWinner()
+	local now = GetTime()
+	if not winnerCache.at or now - winnerCache.at > 5 then
+		winnerCache.at, winnerCache.name = now, SG.lastWeekWinner()
+	end
+	return winnerCache.name
 end
 
 ---------------------------------------------------------------------------
@@ -1240,6 +1260,36 @@ function SG.isEmployeeOfWeek(name)
 	return winner ~= nil and winner == name
 end
 
+-- A guild member's rank index under any spelling of their name that SG.sameName
+-- accepts (exact, other case, first name only), or nil. Lookups, not a roster loop:
+-- unit tooltips ask this for every player hovered.
+function SG.rosterRank(name)
+	local roster, idx = SG.roster, SG.rosterIndex
+	if not roster or name == nil then
+		return nil
+	end
+	local r = roster[name]
+	if r ~= nil then
+		return r
+	end
+	local full = idx and SG.fullName(name)
+	if not full then
+		return nil
+	end
+	local low = full:lower()
+	r = idx.lower[low]
+	if r ~= nil then
+		return r
+	end
+	if low:find(" ", 1, true) then
+		return idx.bare[low:match("^%S+")] -- the roster has only their first name
+	end
+	return idx.first[low] -- only a first name was given
+end
+
+local rosterAt, rosterBooked = 0, false
+local ROSTER_GAP = 10 -- seconds between roster reads
+
 -- Guild roster: rank index per member (0 = guild master). Used for CEO and officer checks.
 local function scanRoster()
 	local ok, n = call(GetNumGuildMembers)
@@ -1247,7 +1297,9 @@ local function scanRoster()
 	if not n or n == 0 then
 		return
 	end
+	rosterAt = GetTime()
 	local roster, online, active, alts = {}, {}, {}, {}
+	local index = { lower = {}, first = {}, bare = {} }
 	-- An alt by its guild rank ("Alt", "Alts") or public note ("Zazzin's alt"); not "Alterac".
 	local function looksAlt(s)
 		s = SG.str(s)
@@ -1260,6 +1312,15 @@ local function scanRoster()
 		rankIndex = ok2 and num(rankIndex)
 		if full and rankIndex then
 			roster[full] = rankIndex
+			local low = full:lower()
+			index.lower[low] = rankIndex
+			local first = low:match("^%S+")
+			if index.first[first] == nil then
+				index.first[first] = rankIndex
+			end
+			if first == low then
+				index.bare[low] = rankIndex
+			end
 			online[full] = isOnline and true or nil
 			if rankIndex == 0 then
 				SG.guildMaster = full
@@ -1279,6 +1340,7 @@ local function scanRoster()
 		end
 	end
 	SG.roster = roster
+	SG.rosterIndex = index
 	SG.rosterOnline = online
 	SG.rosterActive = lastOnline and active or nil -- nil: this client can't tell who played lately
 	SG.rosterAlts = alts
@@ -1286,6 +1348,19 @@ local function scanRoster()
 	if ns.Hiring then
 		ns.Hiring.OnRoster() -- new names: who invited them (the recruiting race)
 	end
+end
+
+-- GUILD_ROSTER_UPDATE can come every few seconds (the guild window and other addons ask
+-- for the roster, and every logon and logoff sends one). Read it at most every 10 seconds.
+local function rosterChanged()
+	if rosterBooked then
+		return
+	end
+	rosterBooked = true
+	C_Timer.After(math.max(0, rosterAt + ROSTER_GAP - GetTime()), function()
+		rosterBooked = false
+		scanRoster()
+	end)
 end
 
 -- Shown once at login, after guildmates' numbers have had time to sync:
@@ -1668,7 +1743,7 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		SG.pretendFranchise = not SG.pretendFranchise
 		SG.print(SG.pretendFranchise and "Test: acting as another guild's member (default rules). /gnomes test franchise again to stop."
 			or "Test over: back to your own guild's rules.")
-		ns.UI.Refresh()
+		ns.UI.RefreshSoon()
 	elseif cmd == "test" and SG.RELEASE == "dev" and (msg or ""):lower():find("staff", 1, true) then
 		-- Dev builds only: the CEO memo's Staff numbers, printed for anyone to check.
 		local weekEnd = SG.now() + SG.secondsUntilReset() - 7 * 86400
@@ -1827,7 +1902,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 			ns.Payroll.Remind() -- the CEO's pay to-do, once per session per week
 			ns.Hiring.Remind() -- the CEO's recruiting to-do: hires to approve, a prize to pay
 			ns.Contest.Tick() -- contest start popups; the CEO's copy names winners
-			ns.UI.Refresh()
+			ns.UI.RefreshSoon()
 		end)
 	elseif event == "PARTY_KILL" then
 		if SG.db and SG.myName then
@@ -1857,7 +1932,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 		end
 	elseif event == "GUILD_ROSTER_UPDATE" then
 		if SG.db and SG.myName then
-			scanRoster()
+			rosterChanged()
 		end
 	elseif event == "CHAT_MSG_ADDON" then
 		if SG.db and SG.myName then

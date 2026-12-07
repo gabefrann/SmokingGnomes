@@ -40,16 +40,8 @@ local function makeId(created, poster)
 end
 
 function SG.IsOfficer(name)
-	local rank = SG.roster and SG.roster[name]
-	if rank == nil and SG.roster then
-		-- The roster may list names differently (first name only, or with a realm).
-		for rosterName, r in pairs(SG.roster) do
-			if SG.sameName(rosterName, name) then
-				rank = r
-				break
-			end
-		end
-	end
+	-- The roster may list names differently (first name only, or with a realm).
+	local rank = SG.rosterRank(name)
 	if rank == nil then
 		return nil -- unknown (roster not loaded, or not in the guild)
 	end
@@ -403,7 +395,7 @@ function Bounty.Post(target, reward, fromTarget)
 		Bounty.ShareFace(target) -- seen before: share what we know
 	end
 	ns.UI.Notice("Corporate spy: " .. target, "red", "Reward: " .. SG.rewardText(reward), "Reported to the guild. Zero tolerance: it's on sight.")
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	return true
 end
 
@@ -415,7 +407,7 @@ function Bounty.Cancel(target)
 	b.status, b.u = "cancelled", SG.now()
 	seal(b, BFIELDS, "B")
 	ns.Sync.Enqueue("bounty", b.id, true, true)
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	return true
 end
 
@@ -456,7 +448,7 @@ function Bounty.OnKill(guid, name, realm, zone, kind)
 			end
 		end
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 ---------------------------------------------------------------------------
@@ -492,7 +484,7 @@ function Bounty.Receive(raw, sig, sender)
 	elseif b.status == "cancelled" and old and old.status == "open" and fresh then
 		SG.print(("The spy report on %s was withdrawn."):format(b.target))
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 function Bounty.ReceiveClaim(raw, sig, sender)
@@ -533,7 +525,7 @@ function Bounty.ReceiveClaim(raw, sig, sender)
 			SG.print(("%s eliminated corporate spy %s (%s)."):format(SG.shortName(c.claimer), b.target, SG.rewardText(b.reward)))
 		end
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 ---------------------------------------------------------------------------
@@ -578,7 +570,7 @@ function Bounty.MarkPaid(id)
 	paidDb()[id] = p
 	ns.Sync.MarkHeard("paid", id, 1)
 	ns.Sync.Enqueue("paid", id, true, true)
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	return true, ("Marked the %s reward for %s as paid to %s."):format(SG.rewardText(b.reward), b.target, SG.shortName(c.claimer))
 end
 
@@ -619,7 +611,7 @@ function Bounty.ReceivePaid(raw, sig)
 		ns.UI.Notice("Reward paid", "gold", ("%s for %s"):format(SG.rewardText(b.reward), b.target),
 			("From %s. Check your mail."):format(SG.shortName(p.by)))
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 ---------------------------------------------------------------------------
@@ -639,6 +631,7 @@ end
 ---------------------------------------------------------------------------
 
 local FACE_KEEP = 30 * 86400
+local FACE_MAX = 600 -- looks kept, newest first (reported spies are always kept)
 local SEEN_SHARE_EVERY = 300 -- a spy's whereabouts go to the guild at most this often
 local faceShared = {} -- name -> true once shared (or heard) this session
 local seenShared = {} -- name -> GetTime() of the last sighting shared or heard
@@ -768,7 +761,7 @@ function Bounty.NoteUnit(unit)
 			ns.Sync.Enqueue("face", name)
 		end
 		if changed or not before or SG.now() - before > 60 then
-			ns.UI.Refresh()
+			ns.UI.RefreshSoon()
 		end
 	end
 end
@@ -798,7 +791,7 @@ function Bounty.ReceiveFace(name, class, race, sex, zone, seenAt, seenBy)
 		end
 	end
 	if changed and findOpen(name) then
-		ns.UI.Refresh()
+		ns.UI.RefreshSoon()
 	end
 end
 
@@ -863,6 +856,29 @@ function Bounty.Load()
 			store[id] = p
 		else
 			store[id] = nil -- edited, or its report has been cleared away
+		end
+	end
+	-- Every enemy player seen is remembered (so a spy reported later has a portrait).
+	-- Busy zones would grow the saved file without end: keep the newest FACE_MAX.
+	local all, list = faces(), {}
+	for name, f in pairs(all) do
+		list[#list + 1] = { name = name, t = f.t or 0 }
+	end
+	if #list > FACE_MAX then
+		table.sort(list, function(a, b)
+			return a.t > b.t
+		end)
+		for i = FACE_MAX + 1, #list do
+			local name, spy = list[i].name, false
+			for _, b in pairs(bounties) do
+				if SG.sameName(b.target, name) then
+					spy = true
+					break
+				end
+			end
+			if not spy then
+				all[name] = nil
+			end
 		end
 	end
 	-- Give relays a moment, then mention open notices once.

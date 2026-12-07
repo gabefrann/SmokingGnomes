@@ -93,7 +93,7 @@ end
 local function save(h)
 	db()[h.week] = h
 	ns.Sync.MarkHeard("fame", tostring(h.week), h.u)
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 function Hall.Version(key)
@@ -591,7 +591,7 @@ local function sharePlan(p)
 	ns.Sync.MarkHeard("jobs", "1", p.u)
 	ns.Sync.Enqueue("jobs", "1", true, true)
 	planNews(old, p)
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 function Hiring.ReceivePlan(raw, sig)
@@ -611,7 +611,7 @@ function Hiring.ReceivePlan(raw, sig)
 	SG.db.hiring = p
 	planNews(old, p)
 	Hiring.Scan() -- a new or earlier start can bring recruits into the race
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 ---------------------------------------------------------------------------
@@ -887,7 +887,7 @@ function Hiring.Receive(raw, sig)
 	if SG.isCEO(SG.myName) then
 		Hiring.CheckGoals()
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 -- Records of the last few months, and the race.
@@ -997,7 +997,7 @@ function Hiring.CheckAccount()
 	for name, c in pairs(chars) do
 		if name ~= SG.myName and c.g == g and (c.t or 0) < me.t then
 			update(SG.myName, { alt = 1 })
-			ns.UI.Refresh()
+			ns.UI.RefreshSoon()
 			return
 		end
 	end
@@ -1087,7 +1087,7 @@ function Hiring.Scan()
 		Hiring.CheckGoals()
 	end
 	if changed then
-		ns.UI.Refresh()
+		ns.UI.RefreshSoon()
 	end
 end
 
@@ -1101,12 +1101,16 @@ local function pattern(fmt)
 	return "^" .. escaped:gsub("%%s", "(.+)") .. "$"
 end
 
+local invitePat, joinPat -- built once from the game's own messages
+
 function Hiring.OnSystem(text)
 	text = SG.str(text)
 	if not text or SG.demo then
 		return
 	end
-	local invitePat, joinPat = pattern(ERR_GUILD_INVITE_S), pattern(ERR_GUILD_JOIN_S)
+	if invitePat == nil then
+		invitePat, joinPat = pattern(ERR_GUILD_INVITE_S) or false, pattern(ERR_GUILD_JOIN_S) or false
+	end
 	local who = invitePat and text:match(invitePat)
 	if who then
 		invited[SG.fullName(who) or who] = SG.now()
@@ -1124,7 +1128,7 @@ function Hiring.OnSystem(text)
 	local p, t = Hiring.Plan(), invited[who]
 	if p and t and SG.now() - t < 3600 and SG.now() >= p.start and Hiring.Competes(SG.myName) then
 		update(who, { recruiter = SG.myName, joined = SG.now() })
-		ns.UI.Refresh()
+		ns.UI.RefreshSoon()
 	end
 end
 
@@ -1330,7 +1334,7 @@ function Hiring.Approve(name)
 	end
 	update(h.recruit, { verdict = 1, vt = SG.now(), vby = SG.myName })
 	Hiring.CheckGoals()
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	local note = ({ alt = " It was flagged as an alt: your call.", again = " They'd been in the guild before.",
 		left = " They've left the guild.", struck = " You had struck it before." })[was] or ""
 	if not Hiring.Competes(h.recruiter) then
@@ -1349,7 +1353,7 @@ function Hiring.Strike(name)
 		return false, ("No recruit called %s on record. /gnomes hiring lists them."):format(tostring(name or "?"))
 	end
 	update(h.recruit, { verdict = 2, vt = SG.now(), vby = SG.myName })
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 	return true, ("Struck %s: it doesn't count for %s."):format(SG.shortName(h.recruit), firstName(h.recruiter))
 end
 

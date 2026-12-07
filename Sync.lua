@@ -427,7 +427,7 @@ local function ingest(name, raw, sig, firsthand)
 	if name == SG.myName then
 		if SG.adoptOwn(new) then
 			Sync.Queue()
-			ns.UI.Refresh()
+			ns.UI.RefreshSoon()
 		end
 		return
 	end
@@ -437,7 +437,7 @@ local function ingest(name, raw, sig, firsthand)
 		new.raw, new.sig = nil, nil
 		if SG.mergeLegacy(new) then
 			Sync.Queue()
-			ns.UI.Refresh()
+			ns.UI.RefreshSoon()
 		end
 		return
 	end
@@ -477,7 +477,7 @@ local function ingest(name, raw, sig, firsthand)
 	if first and first ~= name and players[first] and first ~= SG.myName then
 		players[first] = nil
 	end
-	ns.UI.Refresh()
+	ns.UI.RefreshSoon()
 end
 
 -- Newest release seen in the guild; told to the player once per session.
@@ -492,7 +492,7 @@ local function noteVersion(v)
 	if not told and SG.newer(SG.latestRelease or "", SG.RELEASE) then
 		told = true
 		SG.print(("Version %s is out (you have %s). Update in WowUp or CurseForge, then /reload."):format(SG.latestRelease, SG.RELEASE))
-		ns.UI.Refresh()
+		ns.UI.RefreshSoon()
 	end
 end
 
