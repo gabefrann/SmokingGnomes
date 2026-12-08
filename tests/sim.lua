@@ -10,7 +10,7 @@ Sim.T0 = 1796043200 -- server time at the start: Mon 30 Nov 2026, 12:53 UTC
 Sim.now = 0          -- seconds since the start
 Sim.errors = {}      -- every Lua error raised inside the addon (events, timers, scripts)
 Sim.clients = {}
-Sim.roster = {}      -- { name, rank, rankName, note, online, days }
+Sim.roster = {}      -- { name, rank, rankName, note, online, days, level (60 if unset) }
 Sim.units = {}       -- guid -> { name, class, race, level, faction }
 Sim.sent = {}        -- every addon message: { from, prefix, text }
 Sim.guildChat = {}   -- every guild chat line: { from, text }
@@ -388,7 +388,7 @@ function Sim.client(name, opts)
 	env.GetGuildRosterInfo = function(i)
 		local m = Sim.roster[i]
 		if not m then return nil end
-		return m.name, m.rankName, m.rank, 60, "Warrior", "Orgrimmar", m.note, "", m.online, 0, "WARRIOR"
+		return m.name, m.rankName, m.rank, m.level or 60, "Warrior", "Orgrimmar", m.note, "", m.online, 0, "WARRIOR"
 	end
 	env.GetGuildRosterLastOnline = function(i)
 		local m = Sim.roster[i]

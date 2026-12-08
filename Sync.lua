@@ -15,6 +15,7 @@
 --   J|version|<4 fields>|signature              the race's start and goals, see Hall.lua (Hiring)
 --   T|version|<12 fields>|signature             a contest set by the guild master, and
 --   X|version|<8 fields>|signature              a kill scored in one, see Contest.lua
+--   Y|version|<4 fields>|signature              a vote in the staff survey, see Contest.lua
 --   S|version|name|class|level|map              a gnome spotted in gank mode (not signed:
 --                                               display only, shown to members on that map)
 --   E|version|name|class|race|sex|zone|seenAt|seenBy
@@ -96,6 +97,8 @@ local function messageFor(item)
 		return ns.Contest.Message(item.key)
 	elseif item.kind == "ckill" then
 		return ns.Contest.KillMessage(item.key)
+	elseif item.kind == "vote" then
+		return ns.Survey.Message(item.key)
 	end
 end
 
@@ -124,6 +127,8 @@ local function versionOf(kind, key)
 		return ns.Contest.Version(key)
 	elseif kind == "ckill" then
 		return ns.Contest.KillVersion(key)
+	elseif kind == "vote" then
+		return ns.Survey.Version(key)
 	end
 	return ns.Bounty.Version(kind, key)
 end
@@ -303,6 +308,10 @@ local function relayAll(first, since)
 	end
 	-- Contests of the last two weeks, and their kills since this player was last online.
 	for _, rec in ipairs(ns.Contest.RelayList(since)) do
+		Sync.Enqueue(rec[1], rec[2])
+	end
+	-- The staff survey's votes (one small record per account).
+	for _, rec in ipairs(ns.Survey.RelayList()) do
 		Sync.Enqueue(rec[1], rec[2])
 	end
 	local kills = ns.Ledger.RelayList(since)
@@ -716,6 +725,8 @@ function Sync.OnMessage(prefix, text, channel, sender)
 		ns.Contest.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
 	elseif kind == "X" then
 		ns.Contest.ReceiveKill(table.concat(p, "|", 3, #p - 1), p[#p])
+	elseif kind == "Y" then
+		ns.Survey.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
 	elseif kind == "S" and #p == 6 then
 		-- S|version|name|class|level|map: a gnome a guildmate just spotted (gank mode)
 		Sync.MarkHeard("spot", p[3], 1)

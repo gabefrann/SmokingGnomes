@@ -1298,7 +1298,7 @@ local function scanRoster()
 		return
 	end
 	rosterAt = GetTime()
-	local roster, online, active, alts = {}, {}, {}, {}
+	local roster, online, active, alts, levels = {}, {}, {}, {}, {}
 	local index = { lower = {}, first = {}, bare = {} }
 	-- An alt by its guild rank ("Alt", "Alts") or public note ("Zazzin's alt"); not "Alterac".
 	local function looksAlt(s)
@@ -1307,11 +1307,12 @@ local function scanRoster()
 	end
 	local lastOnline = GetGuildRosterLastOnline
 	for i = 1, n do
-		local ok2, name, rankName, rankIndex, _, _, _, note, _, isOnline = call(GetGuildRosterInfo, i)
+		local ok2, name, rankName, rankIndex, level, _, _, note, _, isOnline = call(GetGuildRosterInfo, i)
 		local full = ok2 and SG.fullName(name)
 		rankIndex = ok2 and num(rankIndex)
 		if full and rankIndex then
 			roster[full] = rankIndex
+			levels[full] = num(level) -- the recruiting race counts recruits from a level on
 			local low = full:lower()
 			index.lower[low] = rankIndex
 			local first = low:match("^%S+")
@@ -1344,6 +1345,7 @@ local function scanRoster()
 	SG.rosterOnline = online
 	SG.rosterActive = lastOnline and active or nil -- nil: this client can't tell who played lately
 	SG.rosterAlts = alts
+	SG.rosterLevel = levels
 	ns.Bounty.OnRoster()
 	if ns.Hiring then
 		ns.Hiring.OnRoster() -- new names: who invited them (the recruiting race)
@@ -1431,10 +1433,12 @@ local HELP = {
 	"/gnomes hiring start <days>  CEO: count officers' invites from that many days back (0-14), until a goal is won",
 	"/gnomes hiring approve | strike <name>  CEO: count a recruit after their 7 days, or strike one (an alt, not a real recruit)",
 	"/gnomes hiring paid  CEO: mark the latest recruiting prize as paid",
+	"/gnomes hiring level <level>  CEO: recruits count once they reach this level (20 unless set; 1 for any level)",
 	"/gnomes contest  the guild master's contests (PvP tab, Contest); the CEO starts one there",
 	"/gnomes contest new  CEO: the form to start one (targets, time, prize)",
 	"/gnomes contest end  CEO: end the running contest now (or call off one that hasn't started)",
 	"/gnomes contest paid  CEO: mark the latest contest prize as paid",
+	"/gnomes survey  the staff survey: vote on what R&D builds next",
 	"/gnomes spies  list suspected corporate spies",
 	"/gnomes spy <full name> [gold]  officers: report a corporate spy, e.g. Legs Dogman 50g (or target the player)",
 	"/gnomes spy cancel <name>  officers: withdraw your report",
@@ -1634,11 +1638,15 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 			end
 		elseif sub == "paid" then
 			ok, text = H.MarkPaid()
+		elseif sub == "level" then
+			ok, text = H.SetLevel(arg:match("^(%d+)"))
 		else
 			ns.UI.ShowView("hiring", true)
 			return
 		end
 		SG.print(text)
+	elseif cmd == "survey" or cmd == "vote" or cmd == "poll" then
+		ns.UI.ShowSurvey()
 	elseif cmd == "contest" or cmd == "contests" then
 		-- The guild master's contests. Everyone: the board. The CEO: end one early, mark a prize paid.
 		local sub = ((msg or ""):match("^%s*%S+%s+(%S+)") or ""):lower()

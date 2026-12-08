@@ -169,7 +169,7 @@ end
 -- Employee of the Month: the most Employee of the Week titles among the weeks that ended
 -- in a calendar month; ties go to the most points over those weeks, then most gnomes.
 -- Worked out from the weekly records every client already has: nothing new is sent.
--- Not shown anywhere yet: it arrives once December's weeks are in (planned for January).
+-- Shown on the Report tab's All time band and as a medal by the winner's name.
 function Hall.MonthOf(week)
 	return date("!%Y-%m", week * 86400)
 end
@@ -183,10 +183,11 @@ function Hall.MonthLabel(key)
 end
 
 function Hall.MonthWinner(key)
-	local tally, best = {}, nil
+	local tally, best, weeks = {}, nil, 0
 	for week, h in pairs(db()) do
 		local w = tonumber(week)
 		if w and Hall.MonthOf(w) == key and h.winner and h.winner ~= "" then
+			weeks = weeks + 1
 			local t = tally[h.winner] or { name = h.winner, wins = 0, pts = 0, n = 0 }
 			t.wins, t.pts, t.n = t.wins + 1, t.pts + (h.pts or 0), t.n + (h.n or 0)
 			tally[h.winner] = t
@@ -197,6 +198,9 @@ function Hall.MonthWinner(key)
 			or (t.pts == best.pts and (t.n > best.n or (t.n == best.n and t.name < best.name))))) then
 			best = t
 		end
+	end
+	if best then
+		best.weeks = weeks -- weeks with a winner that month
 	end
 	return best
 end
@@ -213,6 +217,24 @@ function Hall.LastMonth()
 	end
 	local key = Hall.MonthOf(w)
 	return key, Hall.MonthWinner(key)
+end
+
+Hall.MEDAL = "Interface\\AddOns\\SmokingGnomes\\Media\\medal"
+
+-- The medal: last month's Employee of the Month, worn until the next month ends. Their
+-- name, the month ("November") and the tally { wins, pts, n, weeks }; nil if none. Kept a
+-- few seconds: board rows and unit tooltips ask often.
+local medal = {}
+function Hall.Medal()
+	local now = GetTime()
+	if medal.db ~= SG.db or not medal.at or now - medal.at > 5 then
+		local key, best = Hall.LastMonth()
+		medal.db, medal.at, medal.key, medal.best = SG.db, now, key, best
+	end
+	if not medal.best then
+		return nil
+	end
+	return medal.best.name, Hall.MonthLabel(medal.key), medal.best
 end
 
 function Hall.Prize()
@@ -379,10 +401,12 @@ end
 -- The guild master (CEO) sets goals ("first to 10 recruits wins 100g"); the first goal
 -- starts the race, everyone at 0. A recruit is someone an officer invited who then
 -- joined, as the guild log records it ("X invites Y", "Y joins the guild"). Recruits are
--- on trial for 7 days, then wait for the guild master's approval: only approved hires
--- count. Recruits who left, who were in the guild before, or who are alts (their own
--- addon sees another character of the same account already in the guild, or their rank
--- or public note says alt) are left out unless the guild master approves them anyway.
+-- in training until they reach level 20 (the guild master can set another level), on trial
+-- for 7 days, then wait for the guild master's approval: only approved hires count. The
+-- level bar keeps officers from scoring with invites nobody plays. Recruits who left, who
+-- were in the guild before, or who are alts (their own addon sees another character of the
+-- same account already in the guild, or their rank or public note says alt) are left out
+-- unless the guild master approves them anyway.
 -- The guild master referees and pays, and isn't in the race. Nothing goes to guild chat.
 --   N|version|recruit|recruiter|joined|left|alt|again|verdict|vt|vby|u|signature
 --       one recruit. Any copy that reads the log writes the facts; only the guild
@@ -390,12 +414,16 @@ end
 --       what each copy saw adds up, and the latest verdict wins.
 --   J|version|start|goals|by|u|signature
 --       the race: when it started and its goals, "n:gold:winner:paid,..." (guild master).
+--       A level bar he set rides at the end of the goals as "L30": copies from before it
+--       skip it as a goal they can't read.
 ---------------------------------------------------------------------------
 
 local Hiring = {}
 ns.Hiring = Hiring
 
 local TRIAL = 7 * 86400
+local LEVEL = 20                -- recruits count once they reach this level, unless the CEO sets another
+local MAX_LEVEL = 60
 local MAX_GOALS = 4             -- four goals keep the J message under the 255-byte limit
 local MAX_BACKDATE = 14         -- days: the race may start up to two weeks back
 local QUERY_FIRST, QUERY_EVERY = 20, 300
@@ -408,6 +436,7 @@ local JFIELDS = { "start", "goals", "by", "u" }
 local JNUM = { start = true, u = true }
 
 Hiring.TRIAL = TRIAL
+Hiring.LEVEL = LEVEL
 
 local function hires()
 	SG.db.hires = SG.db.hires or {}
@@ -499,8 +528,14 @@ local function goalsText(goals)
 	return table.concat(out, ",")
 end
 
+-- The level bar in the goals field ("...,L30"), or nil if the guild master never set one.
+local function parseLevel(s)
+	local n = tonumber(("," .. tostring(s or "") .. ","):match(",L(%d+),"))
+	return n and math.max(1, math.min(MAX_LEVEL, n)) or nil
+end
+
 local function copyPlan(p)
-	local c = { start = p.start, by = p.by, u = p.u, goals = {} }
+	local c = { start = p.start, by = p.by, u = p.u, level = p.level, goals = {} }
 	for i, g in ipairs(p.goals) do
 		c.goals[i] = { n = g.n, gold = g.gold, winner = g.winner, paid = g.paid }
 	end
@@ -526,7 +561,11 @@ function Hiring.PlanMessage()
 	if not p then
 		return nil
 	end
-	local raw = encodeWith({ start = p.start, goals = goalsText(p.goals), by = p.by, u = p.u }, JFIELDS, JNUM)
+	local goals = goalsText(p.goals)
+	if p.level then
+		goals = (goals ~= "" and (goals .. ",") or "") .. "L" .. p.level
+	end
+	local raw = encodeWith({ start = p.start, goals = goals, by = p.by, u = p.u }, JFIELDS, JNUM)
 	return ("J|%d|%s|%s"):format(SG.VERSION, raw, SG.sign("J", raw))
 end
 
@@ -583,6 +622,16 @@ local function planNews(old, p)
 	end
 end
 
+-- Officers in the race hear when the level bar moves.
+local function levelNews(old, p)
+	local was, now = old and (old.level or LEVEL), p.level or LEVEL
+	if SG.demo or not was or was == now or not Hiring.Competes(SG.myName) or SG.now() - (p.u or 0) > NEWS then
+		return
+	end
+	ns.UI.Notice("Recruiting rule changed", "gold", now > 1 and ("Recruits count from level %d"):format(now)
+		or "Recruits count at any level", "After 7 days in the guild and the CEO's approval.")
+end
+
 local function sharePlan(p)
 	local old = SG.db.hiring
 	p.by = SG.myName
@@ -591,6 +640,7 @@ local function sharePlan(p)
 	ns.Sync.MarkHeard("jobs", "1", p.u)
 	ns.Sync.Enqueue("jobs", "1", true, true)
 	planNews(old, p)
+	levelNews(old, p)
 	ns.UI.RefreshSoon()
 end
 
@@ -604,12 +654,16 @@ function Hiring.ReceivePlan(raw, sig)
 		return -- only the guild master runs the race
 	end
 	local old = SG.db.hiring
-	if old and r.u <= (old.u or 0) then
+	local level = parseLevel(r.goals)
+	-- The same version only to pick up a level bar that a copy from before 0.27 dropped
+	-- when it relayed the race.
+	if old and (r.u < (old.u or 0) or (r.u == (old.u or 0) and (old.level or not level))) then
 		return
 	end
-	local p = { start = r.start, goals = parseGoals(r.goals), by = r.by, u = r.u }
+	local p = { start = r.start, goals = parseGoals(r.goals), level = level, by = r.by, u = r.u }
 	SG.db.hiring = p
 	planNews(old, p)
+	levelNews(old, p)
 	Hiring.Scan() -- a new or earlier start can bring recruits into the race
 	ns.UI.RefreshSoon()
 end
@@ -664,7 +718,32 @@ local function same(a, b)
 	return true
 end
 
--- hired, struck, alt, again (in the guild before), left, trial, review (waiting for the CEO)
+-- The level a recruit must reach to count: the guild master's setting, else 20 (1: any).
+function Hiring.Level()
+	local p = Hiring.Plan()
+	return p and p.level or LEVEL
+end
+
+-- "A recruit counts at level 20, after 7 days and the CEO's approval."
+function Hiring.RuleText()
+	local need = Hiring.Level()
+	if need <= 1 then
+		return "A recruit counts after 7 days and the CEO's approval."
+	end
+	return ("A recruit counts at level %d, after 7 days and the CEO's approval."):format(need)
+end
+
+-- A recruit's level, from the guild roster (nil when they aren't on it or it hasn't loaded).
+local function levelOf(h)
+	if SG.demo then
+		return h.lvl -- demo mode's made-up recruits
+	end
+	return SG.rosterLevel and SG.rosterLevel[h.recruit] or nil
+end
+Hiring.LevelOf = levelOf
+
+-- hired, struck, alt, again (in the guild before), left, training (below the level bar),
+-- trial, review (waiting for the CEO)
 local function status(h, now)
 	if h.verdict == 1 and byCEO(h.vby) then
 		return "hired"
@@ -676,6 +755,10 @@ local function status(h, now)
 		return "again"
 	elseif h.left > 0 then
 		return "left"
+	end
+	local lv = levelOf(h)
+	if lv and lv < Hiring.Level() then
+		return "training"
 	elseif (now or SG.now()) < h.joined + TRIAL then
 		return "trial"
 	end
@@ -695,14 +778,17 @@ function Hiring.StatusText(h)
 		return "was in the guild before: doesn't count"
 	elseif s == "left" then
 		return "left on " .. day(h.left)
+	elseif s == "training" then
+		return ("level %d of %d: in training"):format(levelOf(h) or 0, Hiring.Level())
 	elseif s == "trial" then
 		return "on trial until " .. day(h.joined + TRIAL)
 	end
 	return "waiting for the CEO's approval"
 end
 
--- Each officer in the race: hires (approved), on trial (incl. waiting for approval) and
--- their recruits since the start, best first. Officers with none are listed too.
+-- Each officer in the race: hires (approved), on trial (incl. waiting for approval), in
+-- training (below the level bar) and their recruits since the start, best first. Officers
+-- with none are listed too.
 function Hiring.Board()
 	local p = Hiring.Plan()
 	if not p then
@@ -710,7 +796,7 @@ function Hiring.Board()
 	end
 	local now, by = SG.now(), {}
 	local function row(name)
-		by[name] = by[name] or { name = name, hired = 0, trial = 0, list = {} }
+		by[name] = by[name] or { name = name, hired = 0, trial = 0, training = 0, list = {} }
 		return by[name]
 	end
 	if not SG.demo then
@@ -728,6 +814,8 @@ function Hiring.Board()
 				r.hired = r.hired + 1
 			elseif s == "trial" or s == "review" then
 				r.trial = r.trial + 1
+			elseif s == "training" then
+				r.training = r.training + 1
 			end
 			r.list[#r.list + 1] = h
 		end
@@ -742,6 +830,8 @@ function Hiring.Board()
 			return a.hired > b.hired
 		elseif a.trial ~= b.trial then
 			return a.trial > b.trial
+		elseif a.training ~= b.training then
+			return a.training > b.training
 		end
 		return a.name < b.name
 	end)
@@ -780,7 +870,8 @@ end
 local function mineLine()
 	for _, o in ipairs(Hiring.Board()) do
 		if o.name == SG.myName then
-			local s = ("You: %d hired, %d on trial."):format(o.hired, o.trial)
+			local s = ("You: %d hired, %d on trial%s."):format(o.hired, o.trial,
+				o.training > 0 and (", %d in training"):format(o.training) or "")
 			local g = Hiring.NextGoal()
 			if g and g.n > o.hired then
 				s = s .. (" %d to the %s goal."):format(g.n - o.hired, g.gold > 0 and (g.gold .. "g") or "next")
@@ -798,8 +889,10 @@ local function news(old, h)
 	end
 	local now = SG.now()
 	if (not old or old.joined == 0) and h.joined > 0 and now - h.joined < FRESH and h.alt == 0 and h.again == 0 then
-		ns.UI.Notice("New hire: " .. SG.shortName(h.recruit), "green",
-			("Your recruit  ·  on trial until %s"):format(day(h.joined + TRIAL)), mineLine())
+		local lv, need = levelOf(h), Hiring.Level()
+		ns.UI.Notice("New hire: " .. SG.shortName(h.recruit), "green", (lv and lv < need)
+			and ("Your recruit  ·  counts from level %d"):format(need)
+			or ("Your recruit  ·  on trial until %s"):format(day(h.joined + TRIAL)), mineLine())
 	elseif h.verdict == 1 and (not old or old.verdict ~= 1) and now - h.vt < NEWS and byCEO(h.vby) then
 		ns.UI.Notice("Hire approved: " .. SG.shortName(h.recruit), "green", "The CEO signed it off. It counts.", mineLine())
 	elseif h.verdict == 2 and (not old or old.verdict ~= 2) and now - h.vt < NEWS and byCEO(h.vby) then
@@ -1316,6 +1409,30 @@ function Hiring.SetStart(days)
 		.. (#p.goals == 0 and " Add a goal next: /gnomes hiring goal 10 100" or "")
 end
 
+-- /gnomes hiring level <level>: recruits count once they reach it (1: at any level).
+function Hiring.SetLevel(n)
+	local err = ceoOnly()
+	if err then
+		return false, err
+	end
+	n = math.floor(tonumber(n) or 0)
+	if n < 1 or n > MAX_LEVEL then
+		return false, ("Usage: /gnomes hiring level 20  (recruits count once they reach it; 1 for any level). Now: %d."):format(Hiring.Level())
+	end
+	local old = Hiring.Plan()
+	if not old then
+		return false, "There's no recruiting race yet. Start one with a goal: /gnomes hiring goal 10 100"
+	end
+	local p = copyPlan(old)
+	p.level = n
+	sharePlan(p)
+	ns.UI.RefreshSoon()
+	if n <= 1 then
+		return true, "Recruits now count at any level, after 7 days and your approval."
+	end
+	return true, ("Recruits now count once they reach level %d, after 7 days and your approval."):format(n)
+end
+
 function Hiring.Approve(name)
 	local err = ceoOnly()
 	if err then
@@ -1327,8 +1444,11 @@ function Hiring.Approve(name)
 	end
 	local who = SG.shortName(h.recruit)
 	local was = status(h)
+	local lv, need = levelOf(h), Hiring.Level()
 	if was == "hired" then
 		return false, who .. " is already approved."
+	elseif lv and lv < need then
+		return false, ("%s is level %d: recruits count once they reach level %d."):format(who, lv, need)
 	elseif SG.now() < h.joined + TRIAL then
 		return false, ("%s is on trial until %s: a recruit counts after 7 days in the guild."):format(who, day(h.joined + TRIAL))
 	end

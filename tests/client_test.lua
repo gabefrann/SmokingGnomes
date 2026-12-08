@@ -1,6 +1,7 @@
 -- The whole addon in simulated game clients: log in, sync over the guild channel, fire
--- the game's events, open every window, run contests and the recruiting race, and check
--- the performance guards. Lua 5.1 (setfenv).
+-- the game's events, open every window, run contests, the recruiting race (with its level
+-- bar), Employee of the Month and the staff survey, and check the performance guards.
+-- Lua 5.1 (setfenv).
 -- Usage, from the addon folder: lua5.1 tests/client_test.lua .
 
 local ROOT = assert(arg[1], "pass the addon folder")
@@ -133,6 +134,18 @@ try("demo on", off.ns.UI.Demo, true)
 Sim.advance(1)
 check("demo mode on", off.ns.SG.demo == true)
 everyView(off, "demo")
+try("demo all time", off.ns.UI.ShowView, "all", true)
+Sim.advance(1)
+local demoMedals = 0
+for _, w in ipairs(off.widgets) do
+	if w._tex == off.ns.Hall.MEDAL and w:IsVisible() then
+		demoMedals = demoMedals + 1
+	end
+end
+check("demo: Employee of the Month band and medal", demoMedals >= 2 and off:shows("Zul'mara"), demoMedals)
+try("demo hiring", off.ns.UI.ShowView, "hiring", true)
+Sim.advance(1)
+check("demo: recruits in training", off:shows("in training"))
 try("demo contest form", off.ns.UI.ContestForm)
 Sim.advance(1)
 check("demo: the contest form shows", off:shows("NEW CONTEST"))
@@ -494,6 +507,250 @@ do
 	Sim.advance(1)
 	check("CEO's Hiring view shows the officer", ceo:shows("Lih Zaddi") or ceo:shows("Lih"))
 	noErrors("recruiting race")
+end
+
+-- ---------------------------------------------------------------- the level bar
+do
+	-- A level 5 recruit: in training, not approvable, not on the CEO's to-do.
+	local low = Sim.member("Low Recruit", 4)
+	low.level = 5
+	local log = ceo.guildLog
+	table.insert(log, 1, { "join", "Low Recruit", nil, nil, 0, 0, 0, 0 })
+	table.insert(log, 1, { "invite", OFFICER, "Low Recruit", nil, 0, 0, 0, 0 })
+	Sim.advance(15)
+	for _, c in ipairs(ALL) do
+		c:fire("GUILD_ROSTER_UPDATE")
+	end
+	Sim.advance(60)
+	for _, c in ipairs(ALL) do
+		local h = c.ns.SG.db.hires["Low Recruit"]
+		check(c.name .. ": low recruit on record", h and h.recruiter == OFFICER, h and h.recruiter)
+		check(c.name .. ": low recruit in training", h and c.ns.Hiring.Status(h) == "training", h and c.ns.Hiring.Status(h))
+	end
+	check("default level bar is 20", ceo.ns.Hiring.Level() == 20, ceo.ns.Hiring.Level())
+	check("new hire popup says the level", popup(off, "counts from level 20") ~= nil, off.popups[#off.popups])
+	local row
+	for _, o in ipairs(off.ns.Hiring.Board()) do
+		if o.name == OFFICER then
+			row = o
+		end
+	end
+	check("officer's row counts one in training", row and row.training == 1, row and row.training)
+	try("officer hiring view (training)", off.ns.UI.ShowView, "hiring", true)
+	Sim.advance(1)
+	check("Hiring view shows the training count", off:shows("1 in training"))
+	check("Hiring view says the level rule", off:shows("counts at level 20"))
+	local ok, text = ceo.ns.Hiring.Approve("Low Recruit")
+	check("can't approve below the level bar", not ok and tostring(text):find("level 5") ~= nil, text)
+
+	-- A week on: still level 5, so never on the CEO's list.
+	local mark = #ceo.chat
+	Sim.advance(7 * 86400 + 120)
+	local listed = false
+	for i = mark + 1, #ceo.chat do
+		if ceo.chat[i]:find("Low Recruit") then
+			listed = true
+		end
+	end
+	check("a recruit in training isn't on the CEO's to-do", not listed)
+	check("still in training after a week", ceo.ns.Hiring.Status(ceo.ns.SG.db.hires["Low Recruit"]) == "training")
+	noErrors("level bar")
+
+	-- The CEO raises the bar to 30: everyone gets it; copies from 0.26 still read the goals.
+	ceo:slash("hiring level 30")
+	Sim.advance(20)
+	for _, c in ipairs(ALL) do
+		check(c.name .. ": level bar 30", c.ns.Hiring.Level() == 30, c.ns.Hiring.Level())
+	end
+	check("officer told the rule changed", popup(off, "^Recruiting rule changed") ~= nil, off.popups[#off.popups])
+	-- A copy from before 0.27 relays the race without the level: the same version from a
+	-- new copy still brings it back.
+	off.ns.SG.db.hiring.level = nil
+	check("level dropped, as an old relay would", off.ns.Hiring.Level() == 20, off.ns.Hiring.Level())
+	off.ns.Sync.OnMessage(off.ns.SG.PREFIX, ceo.ns.Hiring.PlanMessage(), "GUILD", CEO)
+	check("the same version brings the level back", off.ns.Hiring.Level() == 30, off.ns.Hiring.Level())
+	check("employees can't set the level", not emp.ns.Hiring.SetLevel(10))
+	local jmsg
+	for _, m in ipairs(Sim.sent) do
+		if m.text:sub(1, 2) == "J|" then
+			jmsg = m.text
+		end
+	end
+	local parts = { ceo.env.strsplit("|", jmsg or "") }
+	check("J message keeps its 7 parts", #parts == 7, #parts)
+	check("J message carries the level", tostring(parts[4]):find(",?L30$") ~= nil, parts[4])
+	-- 0.26's parseGoals, as released: the level item is skipped.
+	local old = {}
+	for item in tostring(parts[4]):gmatch("[^,]+") do
+		local n, gold = ceo.env.strsplit(":", item)
+		n, gold = tonumber(n), tonumber(gold)
+		if n and gold and n > 0 then
+			old[#old + 1] = n
+		end
+	end
+	check("a 0.26 copy reads the same goals", #old == #ceo.ns.Hiring.Plan().goals, #old)
+
+	-- At level 30 the recruit's 7 days are long done: waiting for the CEO, who approves.
+	low.level = 30
+	Sim.advance(15)
+	for _, c in ipairs(ALL) do
+		c:fire("GUILD_ROSTER_UPDATE")
+	end
+	Sim.advance(15)
+	check("level 30: waiting for the CEO", ceo.ns.Hiring.Status(ceo.ns.SG.db.hires["Low Recruit"]) == "review",
+		ceo.ns.Hiring.Status(ceo.ns.SG.db.hires["Low Recruit"]))
+	ok, text = ceo.ns.Hiring.Approve("Low Recruit")
+	check("approved once at the level", ok, text)
+	Sim.advance(20)
+	check("the hire reaches the officer", off.ns.Hiring.Status(off.ns.SG.db.hires["Low Recruit"]) == "hired")
+	ceo:slash("hiring level 20")
+	Sim.advance(20)
+	for _, c in ipairs(ALL) do
+		try(c.name .. " hiring view (level)", c.ns.UI.ShowView, "hiring", true)
+		Sim.advance(1)
+	end
+	noErrors("level bar raised")
+end
+
+-- ---------------------------------------------------------------- Employee of the Month
+do
+	-- Last month's weeks: the officer wins all but the second.
+	for _, c in ipairs(ALL) do
+		local H, SG = c.ns.Hall, c.ns.SG
+		local cur = SG.weekId()
+		local w = cur - 7
+		while H.MonthOf(w) == H.MonthOf(cur) do
+			w = w - 7
+		end
+		local month, i = H.MonthOf(w), 0
+		for week in pairs(SG.db.hall) do
+			if H.MonthOf(tonumber(week)) == month then
+				SG.db.hall[week] = nil
+			end
+		end
+		while H.MonthOf(w) == month do
+			i = i + 1
+			SG.db.hall[w] = { week = w, winner = i == 2 and EMPLOYEE or OFFICER, pts = 40, n = 9, prize = 0, paid = 0,
+				by = CEO, paidBy = "", u = SG.now() }
+			w = w - 7
+		end
+	end
+	Sim.advance(6) -- past the medal's few-second memory
+	local name, label, t = emp.ns.Hall.Medal()
+	check("Employee of the Month: the officer", name == OFFICER, name)
+	check("month label is a month name", type(label) == "string" and label:match("^%a+$") ~= nil, label)
+	check("wins counted", t and t.wins >= 3 and t.weeks >= 4, t and (t.wins .. "/" .. tostring(t.weeks)))
+	try("all time view", emp.ns.UI.ShowView, "all", true)
+	Sim.advance(1)
+	check("All time band: Employee of " .. tostring(label), emp:shows("Employee of " .. tostring(label)))
+	check("All time band: the winner", emp:shows("Lih Zaddi"))
+	local medals = 0
+	for _, w in ipairs(emp.widgets) do
+		if w._tex == emp.ns.Hall.MEDAL and w:IsVisible() then
+			medals = medals + 1
+		end
+	end
+	check("medal on the band and by the name", medals >= 2, medals)
+	try("this week view", emp.ns.UI.ShowView, "week", true)
+	Sim.advance(1)
+	check("This week band doesn't show the month", not emp:shows("Employee of " .. tostring(label)))
+	try("hiring view after the medal", emp.ns.UI.ShowView, "hiring", true)
+	Sim.advance(1)
+	local tt = ceo.env.GameTooltip
+	tt:SetOwner()
+	try("tooltip", ceo.tooltipHook, tt, { guid = off.guid })
+	local tip = table.concat(tt._lines or {}, " / ")
+	check("tooltip: Employee of the Month line", tip:find("Employee of " .. tostring(label)) ~= nil, tip)
+	noErrors("Employee of the Month")
+end
+
+-- ---------------------------------------------------------------- staff survey
+do
+	for _, c in ipairs(ALL) do
+		c.ns.Survey.CURRENT.closes = c.ns.SG.now() + 10 * 86400 -- open, whatever day the test runs
+		local memo = c.env.SmokingGnomesMemo
+		if memo then
+			memo:Hide()
+		end
+	end
+	check("survey open", emp.ns.Survey.State() == "open")
+	-- The login popup, once: the employee votes in it.
+	try("survey popup", emp.ns.UI.CheckSurvey)
+	Sim.advance(1)
+	check("survey popup shows", emp:shows("STAFF SURVEY") and emp:shows("More contests"))
+	local function button(c, label)
+		for _, w in ipairs(c.widgets) do
+			if w._kind == "FontString" and w._text == label and w._parent and w._parent._scripts.OnClick and w:IsVisible() then
+				return w._parent
+			end
+		end
+	end
+	local cast = button(emp, "CAST VOTE")
+	check("CAST VOTE button", cast ~= nil)
+	if cast then
+		emp:click(cast)
+	end
+	Sim.advance(1)
+	check("casting with nothing picked asks to pick", emp:shows("Pick one of the options first"))
+	local opt = button(emp, "More contests")
+	check("option button", opt ~= nil)
+	if opt then
+		emp:click(opt)
+	end
+	if cast then
+		emp:click(cast)
+	end
+	Sim.advance(10)
+	check("employee's vote filed", emp.ns.Survey.MyChoice() == 1, emp.ns.Survey.MyChoice())
+	check("results show after voting", emp:shows("your vote"))
+	check("the guild got the vote", off.ns.Survey.Results()[1] == 1 and ceo.ns.Survey.Results()[1] == 1)
+	check("officer and CEO vote", off.ns.Survey.Vote(2) and ceo.ns.Survey.Vote(1))
+	Sim.advance(10)
+	local counts, total = emp.ns.Survey.Results()
+	check("three votes everywhere", total == 3 and counts[1] == 2 and counts[2] == 1, total)
+
+	-- An alt on the same account changes the account's vote instead of adding one.
+	local SG = emp.ns.SG
+	local main = SG.myName
+	SG.myName = "Mol Ly"
+	check("the alt votes as the main", emp.ns.Survey.Voter() == main, emp.ns.Survey.Voter())
+	check("the alt changes the vote", emp.ns.Survey.Vote(3))
+	SG.myName = main
+	Sim.advance(10)
+	counts, total = off.ns.Survey.Results()
+	check("still three votes, the account's changed", total == 3 and counts[3] == 1 and counts[1] == 1,
+		total .. ": " .. table.concat(counts, ","))
+	check("no second popup once voted", (function()
+		emp.env.SmokingGnomesSurvey:Hide()
+		emp.ns.UI.CheckSurvey()
+		Sim.advance(1)
+		return not emp.env.SmokingGnomesSurvey:IsShown()
+	end)())
+	check("votes relayed to others", #emp.ns.Survey.RelayList() == 3, #emp.ns.Survey.RelayList())
+	for _, c in ipairs(ALL) do
+		try(c.name .. " survey window", c.ns.UI.ShowSurvey)
+		Sim.advance(1)
+		try(c.name .. " views with the survey tab", c.ns.UI.ShowView, "week", true)
+		Sim.advance(1)
+	end
+	noErrors("survey voting")
+
+	-- Closed: no more votes, the results stay a week, then it's gone.
+	Sim.advance(10 * 86400 + 60)
+	check("survey closed", emp.ns.Survey.State() == "closed")
+	check("no votes after it closes", not off.ns.Survey.Vote(4))
+	try("closed survey window", emp.ns.UI.ShowSurvey)
+	Sim.advance(1)
+	check("closed survey names the top choice", emp:shows("A tie at the top") or emp:shows("Most votes"))
+	Sim.advance(8 * 86400)
+	check("survey gone a week later", emp.ns.Survey.State() == nil)
+	emp:slash("survey")
+	check("/gnomes survey says there's none", emp.chat[#emp.chat]:find("No staff survey") ~= nil, emp.chat[#emp.chat])
+	for _, c in ipairs(ALL) do
+		try(c.name .. " views after the survey", c.ns.UI.ShowView, "week", true)
+		Sim.advance(1)
+	end
+	noErrors("survey closed")
 end
 
 -- ---------------------------------------------------------------- the guild channel

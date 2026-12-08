@@ -682,6 +682,9 @@ local function makeRow()
 	r.star:SetTexture(STAR_TEX)
 	r.star:SetSize(11, 11)
 	r.star:SetPoint("LEFT", r.name, "RIGHT", 3, 0)
+	r.medal = r:CreateTexture(nil, "ARTWORK") -- Employee of the Month
+	r.medal:SetTexture(ns.Hall.MEDAL)
+	r.medal:SetSize(12, 12)
 	r.tag = ptext(r, 9, "red", "LEFT", NUM)
 	r.c1 = ptext(r, 12, "ink", "RIGHT", NUM_BOLD)
 	r.c2 = ptext(r, 12, "muted", "RIGHT", NUM)
@@ -737,7 +740,7 @@ local function setupRow(r, s, h)
 	r.me, r.tip, r.tipColor, r.cancelTarget, r.payId, r.hireName, r.contestPay = false, nil, nil, nil, nil, nil, nil
 	r.line:Show()
 	r.dashes:Hide()
-	for _, part in ipairs({ r.ringO, r.ringI, r.pRing, r.portrait, r.dot, r.star, r.pill, r.x, r.bar }) do
+	for _, part in ipairs({ r.ringO, r.ringI, r.pRing, r.portrait, r.dot, r.star, r.medal, r.pill, r.x, r.bar }) do
 		part:Hide()
 	end
 	for _, fs in ipairs({ r.rank, r.name, r.sub, r.tag, r.c1, r.c2 }) do
@@ -864,9 +867,9 @@ local function snapRanks()
 	end
 end
 
--- Name (full, fitted), class colour or dot, optional star and tag after it.
-local function setName(r, name, class, star, tag)
-	local extra = (star and 14 or 0)
+-- Name (full, fitted), class colour or dot, optional star, medal and tag after it.
+local function setName(r, name, class, star, tag, medal)
+	local extra = (star and 14 or 0) + (medal and 14 or 0)
 	if tag then
 		r.tag:SetText(tag)
 		extra = extra + math.ceil(r.tag:GetStringWidth()) + 8
@@ -882,8 +885,15 @@ local function setName(r, name, class, star, tag)
 		r.dot:SetVertexColor(cr, cg, cb)
 	end
 	r.star:SetShown(star == true)
+	r.medal:SetShown(medal == true)
+	local last = star and r.star or r.name
+	if medal then
+		r.medal:ClearAllPoints()
+		r.medal:SetPoint("LEFT", last, "RIGHT", star and 2 or 3, 0)
+		last = r.medal
+	end
 	if tag then
-		r.tag:SetPoint("LEFT", star and r.star or r.name, "RIGHT", star and 4 or 8, 0)
+		r.tag:SetPoint("LEFT", last, "RIGHT", last == r.name and 8 or 4, 0)
 	end
 end
 
@@ -999,6 +1009,9 @@ local function coworkerTip(r, name, e, isMe)
 	if name == champion then
 		title = title .. "  ·  Employee of the Week"
 	end
+	if name == band.medalist then
+		title = title .. "  ·  Employee of " .. band.medalMonth
+	end
 	local last = "No harvests yet"
 	if e and e.lastVictim then
 		last = ("Last harvest: %s, %s"):format(e.lastVictim, SG.ago(e.lastKill))
@@ -1046,7 +1059,8 @@ local function fillBoardRow(r, rank, row, isMe, above)
 	if mode == "week" and isMe and above and above.points > row.points then
 		tag = SG.points(above.points - row.points) .. " to #" .. (rank - 1) -- the next place up
 	end
-	setName(r, SG.shortName(row.name), e and e.class, mode == "week" and row.name == champion, tag)
+	setName(r, SG.shortName(row.name), e and e.class, mode == "week" and row.name == champion, tag,
+		row.name == band.medalist)
 	local active = e and math.max(e.seen or 0, e.u or 0) or 0
 	if e and not isMe and (SG.now() - active) > STALE_DAYS * 86400 then
 		r.name:SetAlpha(0.5)
@@ -1103,17 +1117,32 @@ local function refreshBoard()
 		end
 	end
 
-	-- Employee of the Week: on the Production Report, both periods.
-	if report and champion then
-		band.label:SetText("Employee of the Week") -- the Hiring page borrows the band for its goal
+	-- Employee of the Week on This week. All time: last month's Employee of the Month,
+	-- with the medal (the week's until a month has one).
+	local monthly = report and mode == "all" and band.medalist
+	if report and (champion or monthly) then
+		local full
 		band.tipLines = nil
-		local _, pts = SG.lastWeekWinner()
-		band.pts:SetText(pts .. " pts")
-		band.ptsText = pts .. " points"
+		if monthly then
+			local t = band.medalTally
+			band.star:SetTexture(ns.Hall.MEDAL)
+			band.label:SetText("Employee of " .. band.medalMonth)
+			band.pts:SetText(t.wins == 1 and "1 week" or (t.wins .. " weeks"))
+			full = SG.shortName(band.medalist)
+			band.tipLines = { "Employee of the Month", full,
+				(" %s  ·  %d of %d weeks won  ·  %s points"):format(band.medalMonth, t.wins, t.weeks or t.wins, SG.points(t.pts)),
+				" The most Employee of the Week titles that month." }
+		else
+			band.star:SetTexture(STAR_TEX)
+			band.label:SetText("Employee of the Week") -- the Hiring page borrows the band for its goal
+			local _, pts = SG.lastWeekWinner()
+			band.pts:SetText(pts .. " pts")
+			band.ptsText = pts .. " points"
+			full = SG.shortName(champion)
+		end
 		local room = CW - 36 - math.ceil(band.label:GetStringWidth()) - 16
 		-- The full name comes first: the points step aside (to the tooltip) when both don't
 		-- fit, and only a name too long for the whole band falls back to the first name.
-		local full = SG.shortName(champion)
 		fitText(band.name, full, room - math.ceil(band.pts:GetStringWidth()) - 6)
 		if band.name:IsTruncated() then
 			band.pts:SetText("")
@@ -2081,7 +2110,7 @@ end
 local TAB_LIST = { { "Report", "week" }, { "PvP", "pvp" }, { "Spies", "recall" }, { "Lab Log", "mine" } }
 
 local function paintTab(b)
-	local on = b.key == mode or (b.key == "week" and (mode == "all" or mode == "hiring")) or (b.key == "mine" and mode == "awards")
+	local on = b.active or b.key == mode or (b.key == "week" and (mode == "all" or mode == "hiring")) or (b.key == "mine" and mode == "awards")
 		or (b.key == "pvp" and (mode == "zones" or mode == "contest"))
 	b.label:SetFont(FONT, on and 12 or 11, "")
 	b:SetSize(math.ceil(b.label:GetStringWidth()) + (on and 26 or 20), on and 26 or 22)
@@ -2106,6 +2135,9 @@ local function layoutTabs()
 	local total = TAB_GAP * (#tabs - 1)
 	for _, t in ipairs(tabs) do
 		total = total + t:GetWidth()
+	end
+	if tabs.survey and tabs.survey:IsShown() then
+		total = total + TAB_GAP + tabs.survey:GetWidth()
 	end
 	tabs[1]:ClearAllPoints()
 	tabs[1]:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", math.floor((W - total) / 2), 1)
@@ -2322,6 +2354,37 @@ local function buildFrame()
 		end
 		tabs[i] = b
 	end
+	-- The staff survey's tab, after the others while there's a survey (UI.PaintSurveyTab).
+	local sv = makeTab("", "survey")
+	sv:SetPoint("TOPLEFT", tabs[#tabs], "TOPRIGHT", TAB_GAP, 0)
+	sv.icon = sv.shape:CreateTexture(nil, "OVERLAY")
+	sv.icon:SetTexture("Interface\\GossipFrame\\PetitionGossipIcon")
+	sv.icon:SetSize(14, 14)
+	sv.icon:SetPoint("CENTER", sv, "CENTER", 0, 1)
+	sv.dot = disc(sv.shape, 6, "OVERLAY", 2)
+	sv.dot:SetPoint("CENTER", sv, "TOPRIGHT", -6, -6)
+	sv.dot:SetVertexColor(1, 0.82, 0)
+	sv:SetScript("OnClick", function()
+		UI.ShowSurvey()
+	end)
+	sv:HookScript("OnEnter", function(self)
+		local S = ns.Survey
+		local mine = S.MyChoice()
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:AddLine("Staff survey", 1, 1, 1)
+		if S.State() ~= "open" then
+			GameTooltip:AddLine("Closed. Click for the results.", MUTED[1], MUTED[2], MUTED[3], true)
+		elseif mine then
+			GameTooltip:AddLine("You voted: " .. S.CURRENT.options[mine][1], GOLD[1], GOLD[2], GOLD[3], true)
+			GameTooltip:AddLine("You can change it until " .. S.LastDay() .. ".", MUTED[1], MUTED[2], MUTED[3], true)
+		else
+			GameTooltip:AddLine("R&D asks what to build next. Vote until " .. S.LastDay() .. ".", MUTED[1], MUTED[2], MUTED[3], true)
+		end
+		GameTooltip:Show()
+	end)
+	sv:HookScript("OnLeave", GameTooltip_Hide)
+	sv:Hide()
+	tabs.survey = sv
 end
 
 -- Page head (title, status box, note or action, subtitle), the Employee of the Week
@@ -2828,6 +2891,7 @@ function UI.Refresh()
 		return
 	end
 	champion = SG.lastWeekWinner()
+	band.medalist, band.medalMonth, band.medalTally = ns.Hall.Medal()
 	UI.RefreshCrests() -- tabard data can arrive after login
 	hidePage()
 
@@ -2848,6 +2912,7 @@ function UI.Refresh()
 	for _, t in ipairs(tabs) do
 		paintTab(t)
 	end
+	UI.PaintSurveyTab(tabs.survey)
 	layoutTabs()
 
 	if mode == "settings" then
@@ -2906,7 +2971,8 @@ local function officerRow(r, rank, o, goal)
 	setRank(r, rank)
 	local e = SG.db.players[o.name]
 	local isMe = o.name == SG.myName
-	setName(r, SG.shortName(o.name), e and e.class)
+	-- Recruits still below the level bar: a muted note after the name.
+	setName(r, SG.shortName(o.name), e and e.class, nil, o.training > 0 and (o.training .. " in training") or nil)
 	r.c1:SetText(o.hired)
 	r.c2:SetText(o.trial > 0 and ("+" .. o.trial) or "-")
 	if goal then -- a thin line under the name: the way to the next goal
@@ -2918,7 +2984,8 @@ local function officerRow(r, rank, o, goal)
 		r.bar:Show()
 	end
 	r.tipColor = ACCENT
-	r.tip = { SG.shortName(o.name), ("%d hired, %d on trial"):format(o.hired, o.trial) }
+	r.tip = { SG.shortName(o.name), ("%d hired, %d on trial%s"):format(o.hired, o.trial,
+		o.training > 0 and (", %d in training"):format(o.training) or "") }
 	if goal and goal.n > o.hired then
 		r.tip[#r.tip + 1] = ("%d to go for the %s goal"):format(goal.n - o.hired, goal.gold > 0 and (goal.gold .. "g") or "next")
 	end
@@ -2940,7 +3007,9 @@ local function reviewRow(r, h)
 	setupRow(r, { two = true, pill = 64 }, ROW2_H)
 	local e = SG.db.players[h.recruit]
 	setName(r, SG.shortName(h.recruit), e and e.class)
-	r.sub:SetText(("Invited by %s  ·  joined %s"):format(firstName(h.recruiter), dayLabel(h.joined)))
+	local lv = ns.Hiring.LevelOf(h)
+	r.sub:SetText(("Invited by %s  ·  joined %s%s"):format(firstName(h.recruiter), dayLabel(h.joined),
+		lv and ("  ·  level " .. lv) or ""))
 	r.pill:Set("APPROVE?", "gold")
 	r.hireName = h.recruit
 	r.tipColor = GOLD
@@ -2951,6 +3020,7 @@ end
 -- The band: the next goal, or the last one won. Its tooltip lists them all.
 local function goalBand(p)
 	local goal, i, n = ns.Hiring.NextGoal()
+	band.star:SetTexture(STAR_TEX)
 	band.full = nil
 	band.pts:SetText("")
 	if goal then
@@ -2981,7 +3051,7 @@ local function goalBand(p)
 		tip[#tip + 1] = " The CEO sets one: /gnomes hiring goal 10 100"
 	end
 	tip[#tip + 1] = (" Counting officers' invites since %s."):format(dayLabel(p.start))
-	tip[#tip + 1] = " A recruit counts after 7 days in the guild and the CEO's approval."
+	tip[#tip + 1] = " " .. ns.Hiring.RuleText()
 	band.tipLines = tip
 	place(band, 26)
 	cursor = cursor + 12
@@ -2990,7 +3060,7 @@ end
 
 function UI.RefreshHiring()
 	local H = ns.Hiring
-	setHead("HUMAN RESOURCES", nil, "The officers' recruiting race. A recruit counts after 7 days and the CEO's approval.")
+	setHead("HUMAN RESOURCES", nil, "The officers' recruiting race. " .. H.RuleText())
 	periodSwitch.paint()
 	place(periodSwitch, 16)
 	cursor = cursor + 12
@@ -3601,7 +3671,8 @@ local DEMO_RECRUITS = { "Brakkas Ironhide", "Ugrash Bonecleaver", "Tazjin Hexwal
 	"Zarja Tidecaller", "Grubnak Stonefist", "Shaela Bloodmoon", "Vorn Grimhowl", "Ishka Venomtongue", "Raztik Sparkfuse",
 	"Mordhal Gravesong", "Druzka Wolfsbane", "Thalgrim Coldsnap", "Nezra Swiftclaw", "Orrak Thundermaw", "Halana Dawnhoof",
 	"Krogg Ironbelly", "Ziva Nightshade", "Baltur Rageborn", "Yazmira Spiritsong", "Gorvash Skullrend", "Teshka Embermane",
-	"Muzgal Bonegnaw", "Sylvra Ashwhisper", "Drogath Blackmaw" }
+	"Muzgal Bonegnaw", "Sylvra Ashwhisper", "Drogath Blackmaw", "Korvash Emberfist", "Nuri Stormhoof",
+	"Grenda Ironjaw", "Ruk Ashenmane", "Vashka Moonscar" }
 
 local function demoEntry(row, cur, now, cm, cf)
 	local q = function(points) return math.floor(points * 4 + 0.5) end
@@ -3699,7 +3770,7 @@ local function buildDemoDB()
 	}
 
 	-- Recruiting race (Report, Hiring): three goals, four officers with recruits, two of
-	-- them waiting for the CEO, one struck and one who left.
+	-- them waiting for the CEO, five still below level 20, one struck and one who left.
 	local ceo = SG.guildMaster or DEMO_STAFF[1][1]
 	db.hiring = { start = now - 12 * 86400, by = ceo, u = now - 12 * 86400, goals = {
 		{ n = 10, gold = 100, winner = "", paid = 0 }, { n = 25, gold = 250, winner = "", paid = 0 },
@@ -3710,7 +3781,8 @@ local function buildDemoDB()
 		nr = nr + 1
 		local name, joined = DEMO_RECRUITS[nr], now - math.floor(ago)
 		local h = { recruit = name, recruiter = by, joined = joined, left = 0, alt = 0, again = 0,
-			verdict = 0, vt = 0, vby = "", u = joined }
+			verdict = 0, vt = 0, vby = "", u = joined,
+			lvl = kind == "training" and (3 + (nr * 5) % 15) or (20 + (nr * 7) % 38) }
 		if kind == "hired" or kind == "struck" then
 			h.verdict, h.vby = kind == "hired" and 1 or 2, ceo
 			h.vt = math.min(now - 600, joined + ns.Hiring.TRIAL + 3 * 3600)
@@ -3720,9 +3792,9 @@ local function buildDemoDB()
 		h.u = math.max(h.u, h.vt, h.left)
 		db.hires[name] = h
 	end
-	-- officer, approved, on trial, waiting for the CEO
-	local race = { { DEMO_STAFF[1][1], 8, 1, 1 }, { SG.myName, 6, 1, 0 }, { DEMO_STAFF[6][1], 3, 0, 0 },
-		{ DEMO_STAFF[2][1], 1, 2, 1 } }
+	-- officer, approved, on trial, waiting for the CEO, below the level bar
+	local race = { { DEMO_STAFF[1][1], 8, 1, 1, 1 }, { SG.myName, 6, 1, 0, 2 }, { DEMO_STAFF[6][1], 3, 0, 0, 0 },
+		{ DEMO_STAFF[2][1], 1, 2, 1, 2 } }
 	for i, o in ipairs(race) do
 		for j = 1, o[2] do
 			recruit(o[1], "hired", (11.8 - j * 0.45 - i * 0.1) * 86400)
@@ -3733,9 +3805,28 @@ local function buildDemoDB()
 		for j = 1, o[4] do
 			recruit(o[1], "review", (8 + j + i * 0.2) * 86400)
 		end
+		for j = 1, o[5] do
+			recruit(o[1], "training", (2 + j * 1.7 + i * 0.4) * 86400)
+		end
 	end
 	recruit(DEMO_STAFF[3][1], "struck", 10 * 86400)
 	recruit(DEMO_STAFF[4][1], "left", 6 * 86400)
+
+	-- Last month's Employees of the Week, for its Employee of the Month (All time band, medal).
+	db.hall = {}
+	local H = ns.Hall
+	local w = SG.weekId() - 7
+	while H.MonthOf(w) == H.MonthOf(SG.weekId()) do
+		w = w - 7
+	end
+	local month, nw = H.MonthOf(w), 0
+	while H.MonthOf(w) == month do
+		nw = nw + 1
+		local who = DEMO_STAFF[nw == 2 and 1 or 2]
+		db.hall[w] = { week = w, winner = who[1], pts = (who[7] + 6 - nw) * 4, n = who[8] + 3 - nw, prize = 50,
+			paid = 1, by = ceo, paidBy = ceo, u = now - 86400 }
+		w = w - 7
+	end
 
 	-- A contest running (PvP, Contest): Night Elf Druids, fair fights only, 100g, three
 	-- hours from 1h 37m ago. The CEO's own kill counts for the company only.
@@ -4386,6 +4477,278 @@ end
 
 end -- (the self-contained sections above keep their locals out of the file's top level)
 
+do
+---------------------------------------------------------------------------
+-- Staff survey (ns.Survey in Contest.lua): a popup once per account after login while
+-- it's open and you haven't voted, then the survey tab at the end of the tab row. The
+-- ballot first; after voting (and once it closes), the results.
+---------------------------------------------------------------------------
+
+local survey
+
+local function buildSurvey()
+	local W2, inner = 300, 268
+	survey = CreateFrame("Frame", "SmokingGnomesSurvey", UIParent, "BackdropTemplate")
+	survey:SetSize(W2, 300)
+	survey:SetFrameStrata("DIALOG")
+	survey:SetPoint("CENTER", 0, 140)
+	survey:SetClampedToScreen(true)
+	survey:SetMovable(true)
+	survey:EnableMouse(true)
+	survey:RegisterForDrag("LeftButton")
+	survey:SetScript("OnDragStart", survey.StartMoving)
+	survey:SetScript("OnDragStop", survey.StopMovingOrSizing)
+	survey:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 2 })
+	survey:SetBackdropBorderColor(WOOD_EDGE[1], WOOD_EDGE[2], WOOD_EDGE[3], 1)
+	themed(function()
+		survey:SetBackdropColor(T.paper[1], T.paper[2], T.paper[3], 0.98)
+	end)
+	local trim = CreateFrame("Frame", nil, survey, "BackdropTemplate")
+	trim:SetPoint("TOPLEFT", 3, -3)
+	trim:SetPoint("BOTTOMRIGHT", -3, 3)
+	trim:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
+	trim:SetBackdropBorderColor(TRIM[1], TRIM[2], TRIM[3], 0.55)
+	tinsert(UISpecialFrames, "SmokingGnomesSurvey") -- Escape closes it
+
+	local crest = makeCrest(survey, 34)
+	crest:SetPoint("TOPLEFT", 14, -12)
+	survey.title = ptext(survey, 16, "accent")
+	survey.title:SetPoint("TOPLEFT", 58, -14)
+	survey.title:SetText("STAFF SURVEY")
+	survey.sub = ptext(survey, 10, "muted", "LEFT", NUM)
+	survey.sub:SetPoint("TOPLEFT", 58, -34)
+	local line = rule(survey, "hard")
+	line:SetPoint("TOPLEFT", 16, -56)
+	line:SetPoint("TOPRIGHT", -16, -56)
+	survey.question = ptext(survey, 13, "ink")
+	survey.question:SetPoint("TOPLEFT", 16, -68)
+	survey.hint = ptext(survey, 10, "muted", "LEFT", NUM)
+	survey.hint:SetPoint("TOPLEFT", 16, -86)
+
+	-- The ballot: one box per option, the picked one in gold.
+	survey.opts = {}
+	for i, o in ipairs(ns.Survey.CURRENT.options) do
+		local b = CreateFrame("Button", nil, survey, "BackdropTemplate")
+		b:SetSize(inner, 38)
+		b:SetPoint("TOPLEFT", 16, -104 - (i - 1) * 42)
+		b:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
+		b.name = ptext(b, 12, "ink")
+		b.name:SetPoint("TOPLEFT", 10, -6)
+		b.name:SetText(o[1])
+		b.desc = ptext(b, 10, "muted", "LEFT", NUM)
+		b.desc:SetPoint("TOPLEFT", 10, -22)
+		b.desc:SetText(o[2])
+		function b:Paint()
+			local on = survey.pick == i
+			local face = on and T.gold or (self.hover and T.hover or nil)
+			if face then
+				self:SetBackdropColor(face[1], face[2], face[3], on and 0.10 or face[4])
+			else
+				self:SetBackdropColor(0, 0, 0, 0)
+			end
+			if on then
+				self:SetBackdropBorderColor(T.gold[1], T.gold[2], T.gold[3], 0.85)
+			else
+				self:SetBackdropBorderColor(T.rule[1], T.rule[2], T.rule[3], self.hover and T.hard or T.soft * 2)
+			end
+			ink(self.name, on and "gold" or "ink")
+		end
+		b:SetScript("OnClick", function()
+			survey.pick = i
+			survey.err = nil
+			UI.RefreshSurvey()
+		end)
+		b:SetScript("OnEnter", function(self)
+			self.hover = true
+			self:Paint()
+		end)
+		b:SetScript("OnLeave", function(self)
+			self.hover = false
+			self:Paint()
+		end)
+		survey.opts[i] = b
+	end
+
+	-- The results: name, votes and a bar per option.
+	survey.res = {}
+	for i = 1, #ns.Survey.CURRENT.options do
+		local r = {}
+		r.name = ptext(survey, 11, "ink")
+		r.name:SetPoint("TOPLEFT", 16, -104 - (i - 1) * 30)
+		r.n = ptext(survey, 11, "ink", "RIGHT", NUM)
+		r.n:SetPoint("TOPRIGHT", -16, -104 - (i - 1) * 30)
+		r.bar = makeBar(survey, 4)
+		r.bar:SetWidth(inner)
+		r.bar:SetPoint("TOPLEFT", 16, -120 - (i - 1) * 30)
+		survey.res[i] = r
+	end
+
+	survey.note = ptext(survey, 10, "muted", "LEFT", NUM)
+	survey.note:SetPoint("BOTTOMLEFT", 16, 38)
+	survey.ok = pageButton(survey, "CAST VOTE", "accent")
+	survey.ok:SetPoint("BOTTOMRIGHT", -14, 12)
+	survey.ok:SetScript("OnClick", function()
+		if survey.view == "ballot" then
+			if not survey.pick then
+				survey.err = "Pick one of the options first."
+			else
+				local ok, text = ns.Survey.Vote(survey.pick)
+				if ok then
+					survey.view = "results"
+				else
+					survey.err = text
+				end
+			end
+			UI.RefreshSurvey()
+		else
+			survey:Hide()
+		end
+	end)
+	survey.change = pageButton(survey, "CHANGE VOTE", "muted")
+	survey.change:SetPoint("RIGHT", survey.ok, "LEFT", -6, 0)
+	survey.change:SetScript("OnClick", function()
+		survey.view = "ballot"
+		survey.pick = ns.Survey.MyChoice()
+		UI.RefreshSurvey()
+	end)
+	survey:SetScript("OnHide", function()
+		ns.UI.RefreshSoon() -- the survey tab's dot
+	end)
+	for _, fn in ipairs(themers) do -- paint the new parts in the current theme
+		fn()
+	end
+end
+
+local function paintSurvey()
+	local S = ns.Survey
+	local state = S.State()
+	local mine = S.MyChoice()
+	if state ~= "open" then
+		survey.view = "results"
+	end
+	survey.question:SetText(S.CURRENT.question)
+	if state == "open" then
+		survey.sub:SetText("From R&D  ·  closes " .. S.LastDay())
+	else
+		survey.sub:SetText("From R&D  ·  closed " .. S.LastDay())
+	end
+	local ballot = survey.view == "ballot"
+	for _, b in ipairs(survey.opts) do
+		b:SetShown(ballot)
+		b:Paint()
+	end
+	local counts, total, lead = S.Results()
+	local top = 1
+	for i = 1, #counts do
+		top = math.max(top, counts[i])
+	end
+	for i, r in ipairs(survey.res) do
+		local name = S.CURRENT.options[i][1]
+		r.name:SetText(i == mine and (name .. "  (your vote)") or name)
+		ink(r.name, i == mine and "gold" or "ink")
+		r.n:SetText(counts[i])
+		r.bar:SetValue(counts[i] / top, 268)
+		r.name:SetShown(not ballot)
+		r.n:SetShown(not ballot)
+		r.bar:SetShown(not ballot)
+	end
+	local n = #S.CURRENT.options
+	local bottom
+	if ballot then
+		survey.hint:SetText("One vote per account. You can change it until " .. S.LastDay() .. ".")
+		survey.ok:SetLabel("CAST VOTE")
+		survey.change:Hide()
+		bottom = 104 + n * 42
+		if survey.err then
+			survey.note:SetText("|cff" .. hex(T.red) .. survey.err .. "|r")
+		else
+			survey.note:SetText(mine and "Pick again, then cast it." or "Pick one, then cast your vote.")
+		end
+	else
+		survey.ok:SetLabel("FILED")
+		survey.change:SetShown(state == "open")
+		bottom = 104 + n * 30
+		if state == "open" then
+			survey.hint:SetText(mine and "Thanks. The board counts every vote." or "You haven't voted yet.")
+			survey.note:SetText(("%d vote%s so far."):format(total, total == 1 and "" or "s"))
+		else
+			survey.hint:SetText("The survey has closed. R&D thanks the staff.")
+			if total == 0 then
+				survey.note:SetText("No votes were cast.")
+			elseif lead then
+				survey.note:SetText(("Most votes: %s (%d of %d)."):format(S.CURRENT.options[lead][1], counts[lead], total))
+			else
+				survey.note:SetText(("A tie at the top, %d vote%s in all."):format(total, total == 1 and "" or "s"))
+			end
+		end
+	end
+	survey:SetHeight(bottom + 64)
+end
+
+-- /gnomes survey, the survey tab and the login popup.
+function UI.ShowSurvey()
+	local S = ns.Survey
+	if not S.State() then
+		SG.print("No staff survey right now.")
+		return
+	end
+	if not survey then
+		buildSurvey()
+	end
+	survey.err = nil
+	survey.pick = S.MyChoice()
+	survey.view = (S.State() == "open" and not survey.pick) and "ballot" or "results"
+	paintSurvey()
+	survey:Show()
+	ns.UI.RefreshSoon()
+end
+
+-- A vote came in or changed: redraw the popup if it's up, and the tab.
+function UI.RefreshSurvey()
+	if survey and survey:IsShown() then
+		paintSurvey()
+	end
+	ns.UI.RefreshSoon()
+end
+
+-- Once per account, shortly after logging in, while the survey is open and this account
+-- hasn't voted. Never in demo mode or in combat, and not on top of the weekly memo.
+function UI.CheckSurvey()
+	local S = ns.Survey
+	if SG.demo or not SG.db or S.State() ~= "open" or S.MyChoice() then
+		return
+	end
+	local s = SG.db.settings
+	s.surveySeen = s.surveySeen or {}
+	if s.surveySeen[S.CURRENT.id] then
+		return
+	end
+	local memo = _G.SmokingGnomesMemo
+	if InCombatLockdown() or (memo and memo:IsShown()) then
+		C_Timer.After(15, UI.CheckSurvey)
+		return
+	end
+	s.surveySeen[S.CURRENT.id] = true
+	UI.ShowSurvey()
+end
+
+-- The survey tab at the end of the tab row (while there's a survey to show): the petition
+-- icon, and a gold dot until this account has voted.
+function UI.PaintSurveyTab(b)
+	local S = ns.Survey
+	local state = S.State()
+	b:SetShown(state ~= nil)
+	if not state then
+		return
+	end
+	b.active = survey and survey:IsShown()
+	paintTab(b)
+	b:SetSize(30, b.active and 26 or 22)
+	b.dot:SetShown(state == "open" and not S.MyChoice())
+end
+
+end
+
 function UI.Toggle()
 	if not frame then
 		return
@@ -4644,6 +5007,10 @@ local function onUnitTooltip(tt, data)
 		if full == SG.recentWinner() then
 			tt:AddLine(STAR .. " Employee of the Week", GOLD[1], GOLD[2], GOLD[3])
 		end
+		local medalist, month = ns.Hall.Medal()
+		if full == medalist then
+			tt:AddLine(("|T%s:12|t Employee of %s"):format(ns.Hall.MEDAL, month), GOLD[1], GOLD[2], GOLD[3])
+		end
 	end
 	-- Players reported as corporate spies.
 	for _, row in ipairs(ns.Bounty.List()) do
@@ -4773,6 +5140,7 @@ end
 
 function UI.Init()
 	C_Timer.After(25, UI.CheckMemo) -- after the first sync
+	C_Timer.After(50, UI.CheckSurvey) -- the staff survey, once the guild's votes are in (not on top of the memo)
 	C_Timer.After(120, UI.CheckMemo) -- once more, for last week's numbers that came in late
 	local s = SG.db.settings
 	-- A bit bigger by default: 105% (once; a bigger size someone chose stays). 115% from

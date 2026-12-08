@@ -660,3 +660,176 @@ function Contest.Test()
 	ns.UI.Notice("Contest kill: Night Elf Druid", "green", "Thalindra Moonwhisper  ·  +1.25 pts",
 		Contest.Name(c) .. ": test popup, nothing was recorded.")
 end
+
+---------------------------------------------------------------------------
+-- Staff survey: R&D asks the staff what to build next. The question comes with the
+-- release (nothing for the guild master to set up); everyone votes in the window, one
+-- vote per account (alts share the saved data, so they share the vote), and can change
+-- it until the survey closes. Lives here rather than in a new file: a new file only loads
+-- after a full restart.
+--   Y|version|survey|voter|choice|u|signature   one account's vote (the latest u counts)
+---------------------------------------------------------------------------
+
+local Survey = {}
+ns.Survey = Survey
+
+local SHOW_AFTER = 7 * 86400 -- results stay reachable this long after it closes
+
+-- The survey in this release. closes: 23 Dec 2026 00:00 UTC (the last day is 22 Dec).
+Survey.CURRENT = {
+	id = "rd1",
+	question = "What should the lab build next?",
+	closes = 1797984000,
+	options = {
+		{ "More contests", "Class, zone and level hunts, a wall of past winners" },
+		{ "Arena night", "Last one standing in Gurubashi, sign-ups, winners list" },
+		{ "Company quota", "A weekly goal the whole guild fills: 16 / 25 gnomes" },
+		{ "Rival companies", "See which other guilds run the addon" },
+	},
+}
+
+local YFIELDS = { "survey", "voter", "choice", "u" }
+local YNUM = { choice = true, u = true }
+
+local function votes()
+	local id = Survey.CURRENT.id
+	SG.db.votes = SG.db.votes or {}
+	SG.db.votes[id] = SG.db.votes[id] or {}
+	return SG.db.votes[id]
+end
+
+-- "open" (voting), "closed" (results only, for a week) or nil (nothing to show).
+function Survey.State(now)
+	local s = Survey.CURRENT
+	if not s then
+		return nil
+	end
+	now = now or SG.now()
+	if now < s.closes then
+		return "open"
+	elseif now < s.closes + SHOW_AFTER then
+		return "closed"
+	end
+	return nil
+end
+
+-- The last day to vote, "22 Dec".
+function Survey.LastDay()
+	return (date("!%d %b", Survey.CURRENT.closes - 1):gsub("^0", ""))
+end
+
+-- Who this account votes as: the character that voted first, if it's in the same guild,
+-- else the one playing. Alts change the account's vote instead of adding one.
+function Survey.Voter()
+	local id = Survey.CURRENT.id
+	local by = SG.db.voters and SG.db.voters[id]
+	if by and by ~= SG.myName then
+		local chars, mine = SG.db.chars or {}, SG.db.chars and SG.db.chars[SG.myName]
+		local theirs = chars[by]
+		if theirs and mine and theirs.g ~= mine.g then
+			return SG.myName -- that character is in another guild
+		end
+		return by
+	end
+	return SG.myName
+end
+
+-- This account's choice (1-4), or nil.
+function Survey.MyChoice()
+	local v = votes()[Survey.Voter()]
+	return v and v.choice or nil
+end
+
+-- Votes per option, the total, and the leading option (nil on a tie or no votes).
+function Survey.Results()
+	local n = #Survey.CURRENT.options
+	local counts, total = {}, 0
+	for i = 1, n do
+		counts[i] = 0
+	end
+	for _, v in pairs(votes()) do
+		if counts[v.choice] then
+			counts[v.choice] = counts[v.choice] + 1
+			total = total + 1
+		end
+	end
+	local lead, best, tie = nil, 0, false
+	for i = 1, n do
+		if counts[i] > best then
+			lead, best, tie = i, counts[i], false
+		elseif counts[i] == best and best > 0 then
+			tie = true
+		end
+	end
+	return counts, total, (not tie) and lead or nil
+end
+
+function Survey.Version(key)
+	local v = votes()[key]
+	return v and v.u or 0
+end
+
+function Survey.Message(key)
+	local v = votes()[key]
+	if not v then
+		return nil
+	end
+	local raw = encodeWith({ survey = Survey.CURRENT.id, voter = key, choice = v.choice, u = v.u }, YFIELDS, YNUM)
+	return ("Y|%d|%s|%s"):format(SG.VERSION, raw, SG.sign("Y", raw))
+end
+
+-- Cast or change this account's vote.
+function Survey.Vote(choice)
+	if Survey.State() ~= "open" then
+		return false, "The staff survey has closed."
+	end
+	choice = math.floor(tonumber(choice) or 0)
+	if not Survey.CURRENT.options[choice] then
+		return false, "Pick one of the options first."
+	end
+	if SG.demo then
+		return true, "Demo mode: nothing was sent."
+	end
+	local voter = Survey.Voter()
+	local old = votes()[voter]
+	if old and old.choice == choice then
+		return true, "That's already your vote."
+	end
+	local v = { choice = choice, u = math.max(SG.now(), (old and old.u or 0) + 1) }
+	votes()[voter] = v
+	SG.db.voters = SG.db.voters or {}
+	SG.db.voters[Survey.CURRENT.id] = voter
+	ns.Sync.MarkHeard("vote", voter, v.u)
+	ns.Sync.Enqueue("vote", voter, true, true)
+	ns.UI.RefreshSurvey()
+	return true, ("Vote filed: %s."):format(Survey.CURRENT.options[choice][1])
+end
+
+function Survey.Receive(raw, sig)
+	local r = decodeWith("Y", raw, sig, YFIELDS, YNUM)
+	local s = Survey.CURRENT
+	if not r or not s or r.survey ~= s.id or r.voter == "" or not s.options[r.choice] then
+		return
+	end
+	if r.u > SG.now() + 600 or r.u > s.closes + 600 then
+		return -- a vote from the future, or cast after the survey closed
+	end
+	ns.Sync.MarkHeard("vote", r.voter, r.u)
+	local old = votes()[r.voter]
+	if old and r.u <= old.u then
+		return
+	end
+	votes()[r.voter] = { choice = r.choice, u = r.u }
+	ns.UI.RefreshSurvey()
+end
+
+-- Every vote, while the survey or its results are up.
+function Survey.RelayList()
+	local out = {}
+	if Survey.State() then
+		for voter in pairs(votes()) do
+			out[#out + 1] = { "vote", voter }
+		end
+	end
+	return out
+end

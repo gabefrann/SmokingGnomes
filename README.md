@@ -57,6 +57,8 @@ The addon works for any Horde guild. The guild master (the CEO) sets the house r
 
 Last week's top harvester (not counting the CEO) is **Employee of the Week** for the following week. They get a star on the board and a line in their tooltip.
 
+Whoever won Employee of the Week most often in a month is **Employee of the Month** for the next month (a tie goes to more points). They get a gold medal by their name on every board and a line in their tooltip, and the Report tab's All time view names them where This week names the Employee of the Week. The first one is December 2026's, shown from January.
+
 ## Weekly memo
 - The first time you log in after each weekly reset, a short memo pops up once: your gnomes and points last week, your place, your payday (or, if there wasn't one, why not), the Employee of the Week and any new Commendations. `/gnomes memo` shows it again. It's only shown to you; nothing is posted. It waits until you're out of combat, and skips weeks in which nobody harvested anything.
 
@@ -89,10 +91,10 @@ Last week's top harvester (not counting the CEO) is **Employee of the Week** for
 Human Resources runs a race between the officers: whoever brings in the most new employees. The CEO (guild master) is the referee and pays the prizes; his own invites only count toward the company total.
 - **Goals:** the CEO sets them, e.g. `/gnomes hiring goal 10 100`: the first officer to 10 recruits wins 100g. Up to 4 goals at once (10, 25, 50 ...). The first goal starts the race; `/gnomes hiring start 3` also counts invites from the last 3 days (up to 14), until a goal has been won.
 - **Who gets the credit:** the officer who invited them, read from the guild's own log (Guild → Log), so it works even when the recruit doesn't run the addon. Any officer running the addon reads the log and shares what it finds.
-- **What counts:** a recruit counts once they've been in the guild for 7 days and the CEO has approved them. Someone who'd been in the guild before, or a new character on an account that already has one in the guild, is flagged and doesn't count. Leaving during the 7 days ends it.
+- **What counts:** a recruit counts once they've reached level 20, been in the guild for 7 days and the CEO has approved them. Below the level they're "in training": they show on the board but never reach the CEO's approval list, so inviting people who never play wins nothing. The CEO changes the level with `/gnomes hiring level 30` (1 for any level); officers get a popup when it changes. Someone who'd been in the guild before, or a new character on an account that already has one in the guild, is flagged and doesn't count. Leaving during the 7 days ends it.
 - **Approving:** the CEO's Report tab, **Hiring** view, lists recruits past their 7 days under the officers. Click one to approve it; shift + right-click strikes it (an alt, or someone who wasn't really recruited). A chat line at login says when new ones are waiting, and his weekly memo lists them. `/gnomes hiring approve <name>` and `/gnomes hiring strike <name>` do the same.
 - **Winning:** the first officer whose approved recruits reach a goal wins it. Everyone gets a popup; the CEO mails the prize, then types `/gnomes hiring paid`, and the winner gets a "prize paid" popup.
-- **What officers see:** a popup when someone they invited joins, and when the CEO approves one. The Hiring view ranks the officers by approved hires, with those still on trial beside them; hover an officer for their recruits. Nothing is posted in guild chat.
+- **What officers see:** a popup when someone they invited joins, and when the CEO approves one. The Hiring view ranks the officers by approved hires, with those on trial or in training beside them; hover an officer for their recruits. Nothing is posted in guild chat.
 - `/gnomes test hiring` prints what your client reads from the guild log and shows the "New hire" popup. Nothing is recorded or sent.
 
 ## Contests
@@ -104,6 +106,13 @@ The CEO (guild master) runs timed hunts with a prize: a "Night Elf Druid Hunt" t
 - **The prize:** the CEO's addon names the winner. He mails the gold, then clicks the winner's row (marked TO PAY) or types `/gnomes contest paid`; the winner gets a popup. Unpaid prizes are on his weekly memo and in a chat reminder at login.
 - **The Contest view** is on the PvP tab (next to Players and Zones) while a contest is coming up or running, and for a week after it ends. The CEO always has it.
 - Only players on this version or later take part; older copies ignore contest records.
+
+## Staff survey
+R&D asks the staff what to build next. The question ships with the addon, so nobody has to set anything up.
+- **Voting:** about a minute after you log in, the survey pops up once per account (it waits until you're out of combat and the weekly memo is closed). Pick an option and **CAST VOTE**; **CHANGE VOTE** works until it closes. Later, the small survey tab at the end of the tab row (with a gold dot until you've voted) or `/gnomes survey` opens it.
+- **One vote per account:** voting on an alt changes the account's vote instead of adding one.
+- **Results:** shown after you vote, and to everyone once it closes, for a week. Votes are signed and relayed like kill counts, so people who were offline still get them. Nothing is posted in guild chat.
+- The first survey, "What should the lab build next?", closes on 22 December 2026.
 
 ## Repeat customers
 - Every gnome kill is shared with the guild as a small signed record.
@@ -216,12 +225,14 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 | `/gnomes hiring goal <recruits> <gold>` | CEO: add a recruiting goal, or change its prize; the first one starts the race |
 | `/gnomes hiring remove <recruits>` | CEO: remove a goal nobody has won yet |
 | `/gnomes hiring start <days>` | CEO: count officers' invites from that many days back (0 to 14) |
+| `/gnomes hiring level <level>` | CEO: the level recruits must reach to count (20 unless set; 1 for any level) |
 | `/gnomes hiring approve <name>` / `strike <name>` | CEO: approve a recruit past their 7 days, or strike one |
 | `/gnomes hiring paid` | CEO: mark the latest recruiting prize as paid |
 | `/gnomes contest` | Open the contest (PvP tab, Contest view) |
 | `/gnomes contest new` | CEO: the form to start a contest (targets, start, length, prize) |
 | `/gnomes contest end` | CEO: end the running contest now, or call off one that hasn't started |
 | `/gnomes contest paid` | CEO: mark the latest contest prize as paid |
+| `/gnomes survey` | Open the staff survey: vote on what R&D builds next, or see the results |
 | `/gnomes who` | Officers: who in the guild has the addon and which version, plus guildmates online without it and how many have never been seen with it |
 | `/gnomes toast` | Turn popups on or off |
 | `/gnomes gank` | Gank mode on or off |
