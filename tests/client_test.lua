@@ -1,6 +1,7 @@
 -- The whole addon in simulated game clients: log in, sync over the guild channel, fire
 -- the game's events, open every window, run contests, the recruiting race (with its level
--- bar), Employee of the Month and the staff survey, and check the performance guards.
+-- bar), Employee of the Month, the staff survey and the company bulletin, and check the
+-- performance guards.
 -- Lua 5.1 (setfenv).
 -- Usage, from the addon folder: lua5.1 tests/client_test.lua .
 
@@ -352,9 +353,20 @@ end
 do
 	local C = ceo.ns.Contest
 	-- The form: the CEO opens it and starts an Alliance Hunt with the defaults.
+	-- No contest on: the CEO has the PvP tab's Contest view (NEW CONTEST); staff don't see it.
 	try("ceo contest view", ceo.ns.UI.ShowView, "contest", true)
+	try("employee pvp page", emp.ns.UI.ShowView, "pvp", true)
 	Sim.advance(1)
-	check("CEO sees NEW CONTEST", ceo:shows("NEW CONTEST"))
+	check("CEO sees NEW CONTEST", ceo:shows("NEW CONTEST") and not emp:shows("NEW CONTEST"))
+	check("everyone has the Contest switch on the PvP tab", emp:shows("^Contest$"))
+	try("ceo report page", ceo.ns.UI.ShowView, "week", true)
+	try("employee report page", emp.ns.UI.ShowView, "week", true)
+	Sim.advance(1)
+	check("CEO and officers can call a hunt from the page, staff can't", ceo:shows("CALL A HUNT") and not emp:shows("CALL A HUNT")
+		and not ceo:shows("NEW CONTEST"))
+	emp:slash("contest")
+	Sim.advance(1)
+	check("no contest: staff see it on the page, no NEW CONTEST", emp:shows("No contest on") and not emp:shows("NEW CONTEST"))
 	try("contest form", ceo.ns.UI.ContestForm)
 	Sim.advance(1)
 	local start
@@ -424,6 +436,13 @@ do
 		check(c.name .. " sees the hunt", c:shows("Night Elf Druid Hunt"))
 	end
 	noErrors("contest boards")
+	-- While it's on, everyone has the PvP tab's Contest switch; the Report page stays for hunts.
+	try("pvp page with a contest", emp.ns.UI.ShowView, "pvp", true)
+	Sim.advance(1)
+	check("the Contest switch shows while it's on", emp:shows("^Contest$"))
+	try("report with a contest", emp.ns.UI.ShowView, "week", true)
+	Sim.advance(1)
+	check("contests stay off the Report page", not emp:shows("STANDINGS") and not emp:shows("Hunt in ")) -- (its popup may still be up)
 
 	-- Ends; the CEO's copy names the winner 2 minutes later.
 	Sim.advance(c2.stop - ceo.ns.SG.now() + 60)
@@ -435,6 +454,16 @@ do
 		check(c.name .. ": winner named", cc and cc.final == 1 and cc.winner == EMPLOYEE, cc and cc.winner)
 	end
 	check("winner popup", popup(emp, "^You win the Night Elf Druid Hunt") ~= nil)
+	-- Over: it's gone from the PvP tab (the winner's popup and the CEO's prize to-do stay).
+	try("pvp after the contest", emp.ns.UI.ShowView, "pvp", true)
+	Sim.advance(1)
+	check("the Contest switch stays on the PvP tab", emp:shows("^Contest$") and not emp.ns.Contest.IsOpen(emp.ns.Contest.Current()))
+	try("ceo contest view after it ended", ceo.ns.UI.ShowView, "contest", true)
+	Sim.advance(1)
+	check("the CEO's view: no ended board, NEW CONTEST", ceo:shows("No contest on") and ceo:shows("NEW CONTEST"))
+	try("contest view after it ended", emp.ns.UI.ShowView, "contest", true)
+	Sim.advance(1)
+	check("an ended contest is gone from the view", emp:shows("No contest on") and not emp:shows("^Grim$"))
 	check("others told who won", popup(off, "^Grim wins the Night Elf Druid Hunt") ~= nil, off.popups[#off.popups])
 	check("CEO reminded to pay", (function()
 		for _, l in ipairs(ceo.chat) do
@@ -453,6 +482,31 @@ do
 	end
 	Sim.advance(1)
 	noErrors("contest end and prize")
+
+	-- Forever's Alliance has shamans (Dwarves) and the Skyborne race: both on the form.
+	local function listed(list, token)
+		for _, item in ipairs(list) do
+			if item[1] == token then
+				return true
+			end
+		end
+	end
+	check("contest form offers Shaman and Skyborne", listed(C.CLASSES, "SHAMAN") and listed(C.RACES, "Skyborne"))
+	ok, text = C.Begin({ race = "Dwarf", class = "SHAMAN", fair = false, startIn = 0, length = 3600, prize = 0 })
+	check("CEO starts a Dwarf Shaman Hunt", ok, text)
+	Sim.advance(5)
+	local shaman = emp.ns.Contest.Current()
+	check("named Dwarf Shaman Hunt", shaman and emp.ns.Contest.Name(shaman) == "Dwarf Shaman Hunt"
+		and emp.ns.Contest.Targets(shaman) == "Dwarf Shamans", shaman and emp.ns.Contest.Name(shaman))
+	kill(emp, Sim.unit("Stone Totem", "SHAMAN", "Dwarf", 60))
+	Sim.advance(60)
+	local list = emp.ns.Contest.Board(shaman)
+	check("a Dwarf Shaman kill scores", list[1] and list[1].name == EMPLOYEE and list[1].n == 1)
+	check("Skyborne hunts are named", emp.ns.Contest.Name({ race = "Skyborne", class = "" }) == "Skyborne Hunt"
+		and emp.ns.Contest.Targets({ race = "Skyborne", class = "MAGE" }) == "Skyborne Mages")
+	ceo:slash("contest end")
+	Sim.advance(200)
+	noErrors("shaman contest")
 end
 
 -- ---------------------------------------------------------------- recruiting race
@@ -678,6 +732,7 @@ do
 	try("survey popup", emp.ns.UI.CheckSurvey)
 	Sim.advance(1)
 	check("survey popup shows", emp:shows("STAFF SURVEY") and emp:shows("More contests"))
+	check("a retired option isn't on the ballot", not emp:shows("Company quota") and emp:shows("Rival companies"))
 	local function button(c, label)
 		for _, w in ipairs(c.widgets) do
 			if w._kind == "FontString" and w._text == label and w._parent and w._parent._scripts.OnClick and w:IsVisible() then
@@ -691,35 +746,99 @@ do
 		emp:click(cast)
 	end
 	Sim.advance(1)
-	check("casting with nothing picked asks to pick", emp:shows("Pick one of the options first"))
-	local opt = button(emp, "More contests")
-	check("option button", opt ~= nil)
-	if opt then
+	check("casting with nothing ticked asks to tick", emp:shows("Tick at least one option first"))
+	-- Tick two, untick one, tick it again: as many as you like.
+	local opt, opt2 = button(emp, "More contests"), button(emp, "Arena night")
+	check("option buttons", opt ~= nil and opt2 ~= nil)
+	if opt and opt2 then
 		emp:click(opt)
+		emp:click(opt2)
+		emp:click(opt2)
+		check("unticking works", emp.env.SmokingGnomesSurvey.picks[2] == nil and emp.env.SmokingGnomesSurvey.picks[1] == true)
+		emp:click(opt2)
 	end
 	if cast then
 		emp:click(cast)
 	end
 	Sim.advance(10)
-	check("employee's vote filed", emp.ns.Survey.MyChoice() == 1, emp.ns.Survey.MyChoice())
-	check("results show after voting", emp:shows("your vote"))
-	check("the guild got the vote", off.ns.Survey.Results()[1] == 1 and ceo.ns.Survey.Results()[1] == 1)
-	check("officer and CEO vote", off.ns.Survey.Vote(2) and ceo.ns.Survey.Vote(1))
+	local mine = emp.ns.Survey.MyPicks()
+	check("employee's two ticks filed", mine and mine[1] and mine[2] and not mine[3], emp.ns.Survey.MyChoice())
+	check("results show after voting", emp:shows("More contests  %(your vote%)") and emp:shows("Arena night  %(your vote%)"))
+	local counts, total = off.ns.Survey.Results()
+	check("the guild got both ticks, one ballot", total == 1 and counts[1] == 1 and counts[2] == 1 and counts[3] == 0, total)
+	-- The CEO ticks the retired option too: it's dropped, the rest counts.
+	check("officer and CEO vote", off.ns.Survey.Vote(2) and ceo.ns.Survey.Vote({ [1] = true, [3] = true, [4] = true }))
 	Sim.advance(10)
-	local counts, total = emp.ns.Survey.Results()
-	check("three votes everywhere", total == 3 and counts[1] == 2 and counts[2] == 1, total)
+	counts, total = emp.ns.Survey.Results()
+	check("three ballots everywhere", total == 3 and counts[1] == 2 and counts[2] == 2 and counts[3] == 0 and counts[4] == 1,
+		total .. ": " .. table.concat(counts, ","))
+	check("a retired option can't be the only tick", not off.ns.Survey.Vote(3))
+
+	-- On the wire: one tick goes as its number, as 0.27.0 sends and reads it; several as a
+	-- number 0.27.0 doesn't know, so it skips it rather than counting the wrong option.
+	local function sentChoice(c, voter)
+		local msg = c.ns.Survey.Message(voter)
+		local p = { c.env.strsplit("|", msg or "") }
+		return tonumber(p[5])
+	end
+	check("one tick sent as 0.27.0 sends it", sentChoice(off, off.ns.Survey.Voter()) == 2, sentChoice(off, off.ns.Survey.Voter()))
+	local multi = sentChoice(ceo, ceo.ns.Survey.Voter())
+	check("several ticks sent outside 1-4", multi and multi > #ceo.ns.Survey.CURRENT.options, multi)
+	-- A 0.27.0 ballot (a plain 1-4) counts here too, and broken ones don't.
+	local SGo = off.ns.SG
+	local function fake(voter, choice)
+		local raw = ("%s|%s|%d|%d"):format(off.ns.Survey.CURRENT.id, voter, choice, SGo.now())
+		off.ns.Survey.Receive(raw, SGo.sign("Y", raw))
+	end
+	fake("Oldie-Forever", 4)
+	fake("Broken-Forever", 100)      -- no ticks
+	fake("Broken2-Forever", 100 + 16) -- a fifth option that doesn't exist
+	fake("Broken3-Forever", 7)
+	fake("QuotaFan-Forever", 3)      -- 0.27.0 still offers the retired option: not counted
+	counts, total = off.ns.Survey.Results()
+	check("an old-style ballot counts, broken ones don't", total == 4 and counts[4] == 2 and counts[3] == 0,
+		total .. ": " .. table.concat(counts, ","))
+	off.ns.Survey.Receive(nil, nil)
+	check("vote filed names every tick", select(2, emp.ns.Survey.Vote({ [1] = true, [2] = true, [4] = true }))
+		== "Vote filed: More contests, Arena night and Rival companies.")
+	check("the retired option is left out", select(2, emp.ns.Survey.Vote({ [1] = true, [3] = true, [4] = true }))
+		== "Vote filed: More contests and Rival companies.")
+	check("same ticks again: already your vote", select(2, emp.ns.Survey.Vote({ [1] = true, [3] = true, [4] = true }))
+		== "That's already your vote.")
+	check("back to the employee's first ballot", emp.ns.Survey.Vote({ [1] = true, [2] = true }))
+	Sim.advance(10)
+	-- Drop the made-up ballot so the counts below are the three accounts.
+	for _, c in ipairs(ALL) do
+		c.ns.SG.db.votes[c.ns.Survey.CURRENT.id]["Oldie-Forever"] = nil
+		c.ns.SG.db.votes[c.ns.Survey.CURRENT.id]["QuotaFan-Forever"] = nil
+	end
+	counts, total = off.ns.Survey.Results()
+	check("three ballots again", total == 3, total)
 
 	-- An alt on the same account changes the account's vote instead of adding one.
 	local SG = emp.ns.SG
 	local main = SG.myName
 	SG.myName = "Mol Ly"
 	check("the alt votes as the main", emp.ns.Survey.Voter() == main, emp.ns.Survey.Voter())
-	check("the alt changes the vote", emp.ns.Survey.Vote(3))
+	check("the alt changes the vote", emp.ns.Survey.Vote(4))
 	SG.myName = main
 	Sim.advance(10)
 	counts, total = off.ns.Survey.Results()
-	check("still three votes, the account's changed", total == 3 and counts[3] == 1 and counts[1] == 1,
-		total .. ": " .. table.concat(counts, ","))
+	check("still three ballots, the account's changed", total == 3 and counts[1] == 1 and counts[2] == 1
+		and counts[3] == 0 and counts[4] == 2, total .. ": " .. table.concat(counts, ","))
+	-- Someone whose only tick was the retired option (from 0.27.0) hasn't voted any more,
+	-- and gets the popup again, even after seeing it once.
+	local votesNow = emp.ns.SG.db.votes[emp.ns.Survey.CURRENT.id]
+	local keep = votesNow[main]
+	votesNow[main] = { choice = 3, u = keep.u }
+	check("a ballot with only the retired option counts as none", emp.ns.Survey.MyChoice() == nil
+		and emp.ns.Survey.MyPicks() == nil)
+	emp.ns.SG.db.settings.surveySeen = { [emp.ns.Survey.CURRENT.id] = true } -- saw it before the option was retired
+	emp.env.SmokingGnomesSurvey:Hide()
+	emp.ns.UI.CheckSurvey()
+	Sim.advance(1)
+	check("asked again after the option was retired", emp.env.SmokingGnomesSurvey:IsShown() and emp:shows("CAST VOTE"))
+	votesNow[main] = keep
 	check("no second popup once voted", (function()
 		emp.env.SmokingGnomesSurvey:Hide()
 		emp.ns.UI.CheckSurvey()
@@ -741,7 +860,7 @@ do
 	check("no votes after it closes", not off.ns.Survey.Vote(4))
 	try("closed survey window", emp.ns.UI.ShowSurvey)
 	Sim.advance(1)
-	check("closed survey names the top choice", emp:shows("A tie at the top") or emp:shows("Most votes"))
+	check("closed survey names the top choice", emp:shows("Most votes: Rival companies %(on 2 of 3 ballots%)"))
 	Sim.advance(8 * 86400)
 	check("survey gone a week later", emp.ns.Survey.State() == nil)
 	emp:slash("survey")
@@ -753,13 +872,546 @@ do
 	noErrors("survey closed")
 end
 
--- ---------------------------------------------------------------- the guild channel
-local chat = {}
-for _, l in ipairs(Sim.guildChat) do
-	chat[#chat + 1] = l.from .. ": " .. l.text
+-- ---------------------------------------------------------------- company bulletin
+do
+	local REAL = emp.ns.News.NOTES
+	-- The notes as shipped: newest first, each with a version and its changes.
+	local ordered, filled = true, true
+	for i, e in ipairs(REAL) do
+		if i > 1 and not emp.ns.SG.newer(REAL[i - 1].version, e.version) then
+			ordered = false
+		end
+		if not (type(e.version) == "string" and e.version:match("^%d+%.%d+%.%d+$") and e.new and #e.new > 0) then
+			filled = false
+		end
+	end
+	check("bulletin notes: newest first", ordered)
+	check("bulletin notes: each has a version and changes", #REAL > 0 and filled)
+
+	-- Test notes, so these checks don't depend on today's date.
+	local now = emp.ns.SG.now()
+	local NOTES = {
+		{ version = "0.29.0", new = { "Gnome futures market" }, all = { "Read the prospectus" },
+			ceo = { "Sign the merger", { "Expired item", till = now - 1 } }, officer = { "Brief the interns" } },
+		{ version = "0.28.0", new = { "Break room renovated" }, ceo = { "Approve the budget" } },
+		{ version = "0.27.1", new = { "Old news" } },
+	}
+	local function hideAll(c)
+		for _, name in ipairs({ "SmokingGnomesMemo", "SmokingGnomesSurvey", "SmokingGnomesNews", "SmokingGnomesNewsToast" }) do
+			if c.env[name] then
+				c.env[name]:Hide()
+			end
+		end
+	end
+	-- The toast after an update; the card it opens.
+	local function shown(c)
+		return c.env.SmokingGnomesNewsToast ~= nil and c.env.SmokingGnomesNewsToast:IsShown()
+	end
+	local function card(c)
+		return c.env.SmokingGnomesNews ~= nil and c.env.SmokingGnomesNews:IsShown()
+	end
+	local function open(c, button)
+		local t = c.env.SmokingGnomesNewsToast
+		if t then
+			c:click(t, button)
+		end
+		Sim.advance(1)
+	end
+	for _, c in ipairs(ALL) do
+		c.ns.News.NOTES = NOTES
+		c.ns.SG.RELEASE = "0.29.0"
+		c.ns.SG.fresh = false
+		c.ns.SG.db.settings.news = { staff = "0.27.1", officer = "0.27.1", ceo = "0.27.1" }
+		hideAll(c)
+	end
+	check("bulletin roles from the roster", ceo.ns.News.Role() == "ceo" and off.ns.News.Role() == "officer"
+		and emp.ns.News.Role() == "staff", tostring(ceo.ns.News.Role()) .. "/" .. tostring(off.ns.News.Role()))
+	for _, c in ipairs(ALL) do
+		try(c.name .. " bulletin after the update", c.ns.UI.CheckNews)
+	end
+	Sim.advance(1)
+	check("after an update: the toast, not the card", shown(ceo) and shown(off) and shown(emp)
+		and not card(ceo) and not card(off) and not card(emp))
+	check("CEO's toast", ceo:shows("NEW FROM R&D  ·  0%.29%.0") and ceo:shows("2 changes, 2 jobs for the CEO%."))
+	check("officer's toast", off:shows("2 changes, 1 job for officers%."))
+	check("employee's toast", emp:shows("2 changes, 1 thing to do%.") and emp:shows("READ"))
+	local t = ceo.env.SmokingGnomesNewsToast
+	check("the toast fits its line", t and t:GetWidth() >= t.line:GetStringWidth() + 46, t and t:GetWidth())
+	for _, c in ipairs(ALL) do
+		open(c)
+	end
+	check("clicking the toast opens the card", card(ceo) and card(off) and card(emp) and not shown(ceo))
+	check("CEO's bulletin shows", ceo:shows("COMPANY BULLETIN") and ceo:shows("CEO TO%-DO")
+		and ceo:shows("Sign the merger") and ceo:shows("Approve the budget"))
+	check("bulletin: every skipped version", ceo:shows("Versions 0.28.0 to 0.29.0")
+		and ceo:shows("Break room renovated") and ceo:shows("Gnome futures market"))
+	check("bulletin: versions already seen left out", not ceo:shows("Old news"))
+	check("bulletin: expired to-do dropped", not ceo:shows("Expired item"))
+	check("bulletin: everyone's to-dos for the CEO too", ceo:shows("Read the prospectus"))
+	check("officer's bulletin", off:shows("OFFICERS' TO%-DO") and off:shows("Brief the interns")
+		and not off:shows("Sign the merger"))
+	check("employee's bulletin", emp:shows("YOUR PART") and emp:shows("Read the prospectus")
+		and not emp:shows("Brief the interns") and not emp:shows("Sign the merger"))
+	local b = ceo.ns.News.Build("ceo", "0.27.1")
+	check("CEO's own to-dos first", b and b.mine == 2 and b.todo[1] == "Sign the merger"
+		and b.todo[2] == "Approve the budget" and b.todo[3] == "Read the prospectus", b and table.concat(b.todo, " / "))
+	noErrors("bulletin shown")
+
+	-- Once: not again on the next login.
+	for _, c in ipairs(ALL) do
+		hideAll(c)
+		try(c.name .. " bulletin again", c.ns.UI.CheckNews)
+	end
+	Sim.advance(1)
+	check("bulletin shown once", not shown(ceo) and not shown(off) and not shown(emp))
+
+	-- An alt on the CEO's account saw 0.29.0 first: the CEO still gets his list.
+	ceo.ns.SG.db.settings.news = { staff = "0.29.0", ceo = "0.28.0" }
+	try("CEO after his alt", ceo.ns.UI.CheckNews)
+	Sim.advance(1)
+	check("CEO's toast after an alt saw the news", shown(ceo) and ceo:shows("1 change, 1 job for the CEO%."))
+	open(ceo)
+	check("CEO's list after an alt saw the news", card(ceo) and ceo:shows("Sign the merger")
+		and not ceo:shows("Approve the budget"))
+	hideAll(ceo)
+
+	-- Waits for the weekly memo, then fades by itself; the survey waits for it.
+	emp.ns.SG.db.settings.news = { staff = "0.28.0" }
+	if not emp.env.SmokingGnomesMemo then
+		try("memo for the bulletin test", emp.ns.UI.ShowMemo)
+	end
+	local memo = emp.env.SmokingGnomesMemo
+	check("memo frame", memo ~= nil)
+	if memo then
+		memo:Show()
+		try("bulletin behind the memo", emp.ns.UI.CheckNews)
+		Sim.advance(1)
+		check("bulletin waits for the memo", not shown(emp) and emp.ns.News.waiting == true)
+		memo:Hide()
+		Sim.advance(16)
+		check("toast after the memo", shown(emp) and emp:shows("1 change, 1 thing to do") and not emp.ns.News.waiting)
+		Sim.advance(10)
+		check("toast still up after 10 seconds", shown(emp))
+		Sim.advance(7)
+		check("toast fades by itself", not shown(emp) and not card(emp))
+		hideAll(emp)
+	end
+
+	-- Right-click puts it away without opening the card.
+	emp.ns.SG.db.settings.news = { staff = "0.28.0" }
+	try("toast for the right-click", emp.ns.UI.CheckNews)
+	Sim.advance(1)
+	open(emp, "RightButton")
+	check("right-click puts the toast away", not shown(emp) and not card(emp))
+
+	-- The survey popup waits while the toast is up (the survey reopened for this, no vote yet).
+	local S = emp.ns.Survey
+	local closes, ballots = S.CURRENT.closes, emp.ns.SG.db.votes[S.CURRENT.id]
+	S.CURRENT.closes = emp.ns.SG.now() + 86400
+	emp.ns.SG.db.votes[S.CURRENT.id] = {}
+	emp.ns.SG.db.settings.surveySeen = {}
+	emp.ns.SG.db.settings.news = { staff = "0.28.0" }
+	try("toast before the survey", emp.ns.UI.CheckNews)
+	Sim.advance(1)
+	try("survey behind the toast", emp.ns.UI.CheckSurvey)
+	Sim.advance(1)
+	local popup = emp.env.SmokingGnomesSurvey
+	check("survey waits for the toast", shown(emp) and popup and not popup:IsShown())
+	Sim.advance(32)
+	check("survey after the toast", not shown(emp) and popup and popup:IsShown())
+	hideAll(emp)
+	S.CURRENT.closes = closes
+	emp.ns.SG.db.votes[S.CURRENT.id] = ballots
+
+	-- A fresh install: the welcome page, no bulletin; this version counts as seen.
+	off.ns.SG.fresh = true
+	off.ns.SG.db.settings.news = nil
+	try("fresh install", off.ns.UI.CheckNews)
+	Sim.advance(1)
+	local s = off.ns.SG.db.settings.news
+	check("fresh install: no bulletin, marked seen", not shown(off) and not card(off) and s and s.officer == "0.29.0"
+		and s.staff == "0.29.0")
+	off.ns.SG.fresh = false
+
+	-- Upgrading from before the bulletin existed: the latest entry only.
+	emp.ns.SG.db.settings.news = nil
+	b = emp.ns.News.Pending("staff")
+	check("first bulletin: the latest entry only", b and b.version == "0.29.0" and b.from == "0.29.0")
+	-- Never notes newer than this copy.
+	emp.ns.SG.RELEASE = "0.28.0"
+	b = emp.ns.News.Build("staff", nil)
+	check("no notes newer than this copy", b and b.version == "0.28.0" and b.new[1] == "Break room renovated")
+
+	-- A copy run from the source folder: no toast, but /gnomes news opens the card.
+	emp.ns.SG.RELEASE = "dev"
+	emp.ns.SG.db.settings.news = nil
+	try("dev copy", emp.ns.UI.CheckNews)
+	Sim.advance(1)
+	check("dev copy: no toast", not shown(emp) and not card(emp))
+	emp:slash("news")
+	Sim.advance(1)
+	check("/gnomes news opens the card", card(emp) and emp:shows("Version 0.29.0") and emp:shows("Gnome futures market"))
+	hideAll(emp)
+	emp:slash("test news")
+	Sim.advance(1)
+	check("/gnomes test news shows the toast, marks nothing", shown(emp) and emp:shows("NEW FROM R&D")
+		and emp.ns.SG.db.settings.news == nil)
+	hideAll(emp)
+	noErrors("bulletin rules")
+
+	-- The real notes draw for every role, and the shipped version's entry is on top.
+	for _, c in ipairs(ALL) do
+		c.ns.News.NOTES = REAL
+		c.ns.SG.RELEASE = REAL[1].version
+		c.ns.SG.db.settings.news = nil
+		hideAll(c)
+		try(c.name .. " real bulletin", c.ns.UI.CheckNews)
+	end
+	Sim.advance(1)
+	check("real toast for every role", shown(ceo) and shown(off) and shown(emp)
+		and ceo:shows("NEW FROM R&D  ·  " .. REAL[1].version:gsub("%.", "%%.")))
+	for _, c in ipairs(ALL) do
+		open(c)
+	end
+	check("real bulletin for the CEO", card(ceo) and ceo:shows("Version " .. REAL[1].version:gsub("%.", "%%."))
+		and ceo:shows("CEO TO%-DO"))
+	check("real bulletin for the officer and employee", card(off) and card(emp))
+	for _, c in ipairs(ALL) do
+		hideAll(c)
+		c.ns.SG.RELEASE = "dev"
+	end
+	noErrors("real bulletin")
 end
-check("guild chat: only the CEO's weekly line at most", #Sim.guildChat == 0
-	or (#Sim.guildChat == 1 and Sim.guildChat[1].from == CEO), table.concat(chat, " / "))
+
+-- ---------------------------------------------------------------- the CEO's reminder, hunts, the quota
+do
+	local function toastOf(c)
+		return c.env.SmokingGnomesNewsToast
+	end
+	-- Every toast as it goes up (they fade after 15 seconds, faster than these checks move).
+	for _, c in ipairs(ALL) do
+		c.banners = {}
+		local show = c.ns.UI.ShowBanner
+		c.ns.UI.ShowBanner = function(title, line, ...)
+			c.banners[#c.banners + 1] = tostring(title) .. " | " .. tostring(line)
+			return show(title, line, ...)
+		end
+	end
+	local function clear(c)
+		c.banners = {}
+		local t = toastOf(c)
+		if t then
+			t.queue = nil
+			t:Hide()
+		end
+		for _, name in ipairs({ "SmokingGnomesMemo", "SmokingGnomesSurvey", "SmokingGnomesNews" }) do
+			if c.env[name] then
+				c.env[name]:Hide()
+			end
+		end
+	end
+	local function toasting(c, pattern) -- a toast with this went up since the last clear()
+		for _, b in ipairs(c.banners) do
+			if b:find(pattern) then
+				return true
+			end
+		end
+		return false
+	end
+	local function said(c, pattern)
+		for i = #c.chat, math.max(1, #c.chat - 6), -1 do
+			if c.chat[i]:find(pattern) then
+				return true
+			end
+		end
+		return false
+	end
+	for _, c in ipairs(ALL) do
+		clear(c)
+	end
+
+	-- The CEO's daily reminder: no contest this week and no quota ever set.
+	ceo.ns.SG.db.settings.ceoNudge = nil
+	try("CEO reminder", ceo.ns.UI.CheckCEO)
+	try("employee: no CEO reminder", emp.ns.UI.CheckCEO)
+	Sim.advance(1)
+	check("CEO reminder shows", toasting(ceo, "CEO TO%-DO") and toasting(ceo, "No contest this week, no quota set")
+		and toastOf(ceo):IsShown())
+	check("no CEO reminder for staff", not toasting(emp, "CEO TO%-DO"))
+	ceo:click(toastOf(ceo))
+	Sim.advance(1)
+	check("the reminder opens the contest form", ceo:shows("NEW CONTEST"))
+	clear(ceo)
+	try("CEO reminder again", ceo.ns.UI.CheckCEO)
+	Sim.advance(1)
+	check("CEO reminder once a day", not toasting(ceo, "CEO TO%-DO"))
+	noErrors("CEO reminder")
+
+	-- Hunts: officers call them, everyone else gets the call.
+	emp:slash("hunt")
+	check("staff can't call a hunt", said(emp, "No hunt on right now") and #emp.ns.Hunt.Live() == 0)
+	off.zone, emp.zone, ceo.zone = "Hillsbrad Foothills", "Hillsbrad Foothills", "Ashenvale"
+	ceo.instance = "party" -- in a dungeon: no call
+	-- The officer calls it with the button under the Report page's description.
+	try("officer's report page", off.ns.UI.ShowView, "week", true)
+	Sim.advance(1)
+	local callBtn
+	for _, w in ipairs(off.widgets) do
+		if w._kind == "FontString" and w._text == "CALL A HUNT" and w._parent and w._parent._scripts.OnClick and w:IsVisible() then
+			callBtn = w._parent
+		end
+	end
+	check("CALL A HUNT on the officer's page", callBtn ~= nil)
+	if callBtn then
+		off:click(callBtn)
+	end
+	-- It opens the form: where (here first, then the top hunting grounds), when, how long.
+	Sim.advance(1)
+	check("the hunt form opens", off:shows("CALL THE HUNT") and off:shows("Hillsbrad Foothills  %(you're here%)")
+		and off:shows("^Now$") and off:shows("^1 hour$"))
+	local zones = off.ns.Hunt.Zones()
+	check("where: here first, then the company's hunting grounds", zones[1] and zones[1][1] == "Hillsbrad Foothills"
+		and #zones >= 2, zones[2] and zones[2][1])
+	local goBtn
+	for _, w in ipairs(off.widgets) do
+		if w._kind == "FontString" and w._text == "CALL THE HUNT" and w._parent and w._parent._scripts.OnClick and w:IsVisible() then
+			goBtn = w._parent
+		end
+	end
+	if goBtn then
+		off:click(goBtn) -- here, now, one hour
+	end
+	check("officer calls a hunt", #off.ns.Hunt.Live() == 1 and popup(off, "^You initiated a hunt | Hillsbrad Foothills") ~= nil
+		and toasting(off, "HUNT CALLED"))
+	check("the officer's window opens on the Report page, with END", off:shows("Hunt in Hillsbrad Foothills") and off:shows("^END$"))
+	Sim.advance(10)
+	check("everyone has the hunt", #emp.ns.Hunt.Live() == 1 and #ceo.ns.Hunt.Live() == 1)
+	check("the call reaches staff", toasting(emp, "HUNTING PARTY  ·  Hillsbrad Foothills") and toasting(emp, "Lih Zaddi is leading a hunt")
+		and toastOf(emp):IsShown() and emp:shows("JOIN"))
+	check("the callout: so-and-so initiated a hunt", popup(emp, "^Lih Zaddi initiated a hunt | Hillsbrad Foothills") ~= nil)
+	-- The Report page: the hunt in the band's place, with JOIN.
+	try("report with a hunt", emp.ns.UI.ShowView, "week", true)
+	Sim.advance(1)
+	check("the band shows the hunt", emp:shows("Hunt in Hillsbrad Foothills") and not emp:shows("Employee of the Week"))
+	check("no call in a dungeon", not toasting(ceo, "HUNTING PARTY"))
+	local before = #Sim.guildChat
+	emp:click(toastOf(emp))
+	local w = Sim.guildChat[#Sim.guildChat]
+	check("clicking the call whispers the leader", #Sim.guildChat == before + 1 and w.kind == "WHISPER" and w.from == EMPLOYEE,
+		w and (w.kind .. " " .. w.text))
+	ceo.instance = nil
+	Sim.advance(35)
+	check("out of the dungeon, the call comes", toasting(ceo, "HUNTING PARTY"))
+	check("the leader isn't called", not toasting(off, "HUNTING PARTY"))
+	clear(ceo)
+	check("one hunt at a time per officer", select(2, off.ns.Hunt.Start()):find("is on until") ~= nil)
+	check("one hunt at a time for the company", select(2, ceo.ns.Hunt.Start()):find("join that one") ~= nil)
+	-- JOIN on the band whispers the leader too.
+	local joinBtn
+	for _, w in ipairs(emp.widgets) do
+		if w._kind == "FontString" and w._text == "JOIN" and w._parent and w._parent._scripts.OnClick and w:IsVisible()
+			and w._parent ~= toastOf(emp).btn then
+			joinBtn = w._parent
+		end
+	end
+	local before2 = #Sim.guildChat
+	if joinBtn then
+		emp:click(joinBtn)
+	end
+	check("JOIN on the band whispers the leader", joinBtn ~= nil and #Sim.guildChat == before2 + 1
+		and Sim.guildChat[#Sim.guildChat].kind == "WHISPER")
+	-- Kills in the zone count, kills elsewhere don't.
+	kill(emp, Sim.unit("Hunt One", "MAGE", "Gnome", 60))
+	Sim.advance(30)
+	kill(emp, Sim.unit("Hunt Two", "ROGUE", "Gnome", 60))
+	Sim.advance(30)
+	kill(ceo, Sim.unit("Far Away", "PRIEST", "Gnome", 60)) -- in Ashenvale
+	Sim.advance(60)
+	emp:slash("hunt")
+	check("hunt band counts the zone's gnomes", emp:shows("2 gnomes"), emp.ns.Hunt.StatusLines()[1])
+	off:slash("hunt end")
+	check("leader ends the hunt", said(off, "Hunt in Hillsbrad Foothills ended"))
+	for _, c in ipairs(ALL) do
+		clear(c)
+	end
+	Sim.advance(200)
+	check("hunters get the result", toasting(emp, "HUNT OVER") and toasting(emp, "2 gnomes in %d+ minutes by 1 staff")
+		and toasting(off, "HUNT OVER"))
+	check("no result for those who weren't in it", not toasting(ceo, "HUNT OVER"))
+	-- No waiting between hunts: once one has ended, the officer can call the next.
+	local okNext, whyNext = off.ns.Hunt.Start()
+	Sim.advance(10)
+	check("a new hunt right after the last one", okNext == true and #emp.ns.Hunt.Live() == 1, whyNext)
+	off:slash("hunt end")
+	Sim.advance(10)
+	noErrors("hunts")
+
+	-- The form's choice of where counts: pick the second zone on the list, call it, end it.
+	local function widget(c, text)
+		for _, w in ipairs(c.widgets) do
+			if w._kind == "FontString" and w._text == text and w._parent and w._parent._scripts.OnClick and w:IsVisible() then
+				return w._parent
+			end
+		end
+	end
+	try("hunt form again", off.ns.UI.ShowView, "huntform", true)
+	Sim.advance(1)
+	local zonesNow = off.ns.Hunt.Zones()
+	local other = zonesNow[2]
+	local zoneBox = widget(off, zonesNow[1] and zonesNow[1][2] or "?")
+	if zoneBox then
+		off:click(zoneBox)
+	end
+	local pick = other and widget(off, other[2])
+	if pick then
+		off:click(pick)
+	end
+	local go2 = widget(off, "CALL THE HUNT")
+	if go2 then
+		off:click(go2)
+	end
+	local called = off.ns.Hunt.Current()
+	check("the form calls the hunt where it says", other ~= nil and called ~= nil and called.zone == other[1],
+		called and called.zone or "no hunt")
+	off:slash("hunt end")
+	Sim.advance(10)
+
+	-- A planned hunt: somewhere else, in an hour. Everyone hears now, and again when it starts.
+	for _, c in ipairs(ALL) do
+		clear(c)
+	end
+	local okPlan, whyPlan = off.ns.Hunt.Start({ zone = "Riverglades", startIn = 3600, length = 3600 })
+	Sim.advance(10)
+	check("an officer plans a hunt", okPlan == true and popup(off, "^You called a hunt | Riverglades") ~= nil
+		and toasting(off, "HUNT PLANNED  ·  Riverglades at"), whyPlan)
+	check("staff hear about the planned hunt", toasting(emp, "HUNT PLANNED  ·  Riverglades at") and toasting(emp, "Lih Zaddi called a hunt")
+		and popup(emp, "^Lih Zaddi called a hunt | Riverglades") ~= nil)
+	try("report with a planned hunt", emp.ns.UI.ShowView, "week", true)
+	Sim.advance(1)
+	check("the band shows when it starts", emp:shows("Hunt in Riverglades at") and emp:shows("starts in"))
+	check("a planned hunt is the one hunt on", select(2, ceo.ns.Hunt.Start()):find("planned for") ~= nil)
+	-- Called off before it starts: gone, and those who heard are told.
+	off:slash("hunt end")
+	check("the leader calls it off", said(off, "Called off your hunt in Riverglades"))
+	Sim.advance(10)
+	check("staff told it's called off", toasting(emp, "HUNT CALLED OFF  ·  Riverglades") and emp.ns.Hunt.Current() == nil)
+	-- Planned again, in half an hour: it starts on its own.
+	for _, c in ipairs(ALL) do
+		clear(c)
+	end
+	off.ns.Hunt.Start({ zone = "Riverglades", startIn = 1800, length = 3600 })
+	Sim.advance(10)
+	check("planned for later, not running yet", #emp.ns.Hunt.Live() == 0 and emp.ns.Hunt.Current() ~= nil)
+	Sim.advance(1800 + 40) -- past the start, and the next 30-second check
+	check("it starts: staff get the call again", toasting(emp, "HUNTING PARTY  ·  Riverglades") and toasting(emp, "hunt is starting")
+		and #emp.ns.Hunt.Live() == 1)
+	check("it starts: the leader is told", toasting(off, "HUNT STARTING  ·  Riverglades"))
+	emp.zone = "Riverglades"
+	kill(emp, Sim.unit("River Gnome", "MAGE", "Gnome", 60))
+	Sim.advance(60)
+	try("report with the running hunt", emp.ns.UI.ShowView, "week", true)
+	Sim.advance(1)
+	check("the running hunt counts Riverglades", emp:shows("Hunt in Riverglades") and emp:shows("1 gnome"))
+	Sim.advance(3600 + 200)
+	check("the planned hunt's result", toasting(emp, "HUNT OVER  ·  Riverglades") and toasting(emp, "1 gnome in 60 minutes by 1 staff"))
+	noErrors("planned hunts")
+	for _, c in ipairs(ALL) do
+		clear(c)
+		c.zone = nil
+	end
+
+	-- The company quota: the CEO sets it, everyone sees it, it's met, it repeats, it's paid.
+	check("staff can't set the quota", not emp.ns.Quota.Set(5, 10))
+	do -- a quota record signed by anyone but the CEO is ignored
+		local SGe = emp.ns.SG
+		local week = SGe.weekId() + 7
+		local raw = ("%d|%d|%d|%s|%d|%d"):format(week, 99, 999, OFFICER, 0, SGe.now())
+		emp.ns.Quota.Receive(raw, SGe.sign("O", raw))
+		check("a quota from anyone but the CEO is ignored", emp.ns.Quota.Get(week) == nil and not (emp.ns.SG.db.quotas or {})[week])
+	end
+	local count0 = emp.ns.Quota.Progress()
+	local target = count0 + 3
+	ceo:slash(("quota %d 20"):format(target))
+	check("CEO sets the quota", said(ceo, "Company quota set"))
+	Sim.advance(10)
+	for _, c in ipairs(ALL) do
+		local q = c.ns.Quota.Current()
+		check(c.name .. " has the quota", q and q.target == target and q.bonus == 20)
+	end
+	-- A hunt while the quota is on: its gnomes count, and its result says where the quota stands.
+	local okQH = ceo.ns.Hunt.Start({ length = 1800 }) -- the CEO, in Ashenvale, now, half an hour
+	check("a hunt during the quota", okQH == true)
+	try("report with the quota", emp.ns.UI.ShowView, "week", true)
+	Sim.advance(1)
+	check("the Report page shows the quota", emp:shows(("Company quota  ·  |cff%%x+%d / %d gnomes"):format(count0, target))
+		and emp:shows("3 to go"), emp.ns.Quota.StatusLines()[1])
+	kill(emp, Sim.unit("Quota One", "MAGE", "Gnome", 60))
+	Sim.advance(30)
+	kill(off, Sim.unit("Quota Two", "WARLOCK", "Gnome", 60))
+	Sim.advance(30)
+	kill(emp, Sim.unit("Quota Three", "PRIEST", "Gnome", 60))
+	Sim.advance(70)
+	for _, c in ipairs(ALL) do
+		check(c.name .. ": quota met toast", toasting(c, "QUOTA MET") and toasting(c, "Bonus 20g, shared by the 2 who chipped in"),
+			c.ns.Quota.StatusLines()[1])
+	end
+	try("report after the quota", emp.ns.UI.ShowView, "week", true)
+	Sim.advance(1)
+	check("footer: bonus and who chipped in", emp:shows("Bonus |cff%x+20g|r  ·  2 chipped in") and emp:shows("Met"))
+	for _, c in ipairs(ALL) do
+		clear(c)
+	end
+	Sim.advance(70)
+	check("the quota toast once a week", not toasting(emp, "QUOTA MET"))
+	check("the quota counts this week's hunts", table.concat(emp.ns.Quota.StatusLines(), " "):find("Hunts this week: %d") ~= nil,
+		table.concat(emp.ns.Quota.StatusLines(), " / "))
+	Sim.advance(1800)
+	check("the hunt's result shows the quota", toasting(emp, "HUNT OVER") and toasting(emp, "Quota: %d+ / %d+"))
+	-- A new week: the CEO's copy carries the quota over; his memo lists the bonus and hunts.
+	Sim.advance(7 * 86400)
+	for _, c in ipairs(ALL) do
+		local q = c.ns.Quota.Current()
+		check(c.name .. ": quota repeats next week", q and q.target == target and q.week == c.ns.SG.weekId())
+	end
+	local lq, lcount, lwho = ceo.ns.Quota.LastWeek()
+	check("last week's quota: met, two chipped in", lq and lcount >= target and #lwho == 2, lcount .. " " .. #lwho)
+	clear(ceo)
+	try("CEO memo with the quota", ceo.ns.UI.ShowMemo)
+	Sim.advance(1)
+	check("CEO memo: quota bonus to pay", ceo:shows("Quota: 2 staff, 10g each"))
+	-- (The called-off one doesn't count, nor the one the form test ended the second it began.)
+	check("CEO memo: hunts led", ceo:shows("Hunts led: Lih 3 %(3 gnomes%), Zaz 1"))
+	ceo:slash("quota paid")
+	check("CEO marks the quota bonus paid", said(ceo, "Marked last week's quota bonus paid"))
+	Sim.advance(10)
+	check("paid everywhere", emp.ns.Quota.Get(lq.week).paid == 1 and off.ns.Quota.Get(lq.week).paid == 1)
+	ceo:slash("quota off")
+	Sim.advance(10)
+	check("quota off everywhere", ceo.ns.Quota.Current() == nil and emp.ns.Quota.Current() == nil)
+	Sim.advance(7 * 86400)
+	check("off stays off next week", ceo.ns.Quota.Current() == nil and emp.ns.Quota.Current() == nil)
+	for _, c in ipairs(ALL) do
+		clear(c)
+		try(c.name .. " views after the quota", c.ns.UI.ShowView, "week", true)
+	end
+	Sim.advance(1)
+	check("no quota strip when it's off", not emp:shows("Company quota"))
+	noErrors("company quota")
+end
+
+-- ---------------------------------------------------------------- the guild channel
+local chat = {} -- guild chat only: a hunt's whisper to its leader isn't posted anywhere
+for _, l in ipairs(Sim.guildChat) do
+	if l.kind == "GUILD" then
+		chat[#chat + 1] = l
+	end
+end
+local shown = {}
+for _, l in ipairs(chat) do
+	shown[#shown + 1] = l.from .. ": " .. l.text
+end
+check("guild chat: only the CEO's weekly line at most", #chat == 0
+	or (#chat == 1 and chat[1].from == CEO), table.concat(shown, " / "))
 local longest = 0
 for _, m in ipairs(Sim.sent) do
 	longest = math.max(longest, #m.text)

@@ -29,14 +29,18 @@ local CNUM = { fair = true, start = true, stop = true, prize = true, final = tru
 local KFIELDS = { "id", "contest", "killer", "t", "victim", "race", "class", "pts" }
 local KNUM = { t = true, pts = true }
 
--- The choices on the CEO's form. Races: the game's own race tokens.
+-- The choices on the CEO's form: the game's own race and class tokens, everything the
+-- Alliance plays on Forever (Dwarf shamans and the Skyborne race too, unlike classic).
+-- Older copies don't need these lists to score a kill, only to name the contest.
 Contest.RACES = {
 	{ "Gnome", "Gnome", "Gnomes" }, { "Human", "Human", "Humans" },
 	{ "Dwarf", "Dwarf", "Dwarves" }, { "NightElf", "Night Elf", "Night Elves" },
+	{ "Skyborne", "Skyborne", "Skyborne" },
 }
 Contest.CLASSES = {
 	{ "WARRIOR", "Warrior" }, { "PALADIN", "Paladin" }, { "HUNTER", "Hunter" }, { "ROGUE", "Rogue" },
-	{ "PRIEST", "Priest" }, { "MAGE", "Mage" }, { "WARLOCK", "Warlock" }, { "DRUID", "Druid" },
+	{ "PRIEST", "Priest" }, { "SHAMAN", "Shaman" }, { "MAGE", "Mage" }, { "WARLOCK", "Warlock" },
+	{ "DRUID", "Druid" },
 }
 Contest.STARTS = {
 	{ 0, "Now" }, { 1800, "In 30 min" }, { 3600, "In 1 hour" }, { 7200, "In 2 hours" },
@@ -211,10 +215,10 @@ function Contest.Current()
 	return best
 end
 
--- The PvP tab shows its Contest view while there's one to show, and always to the CEO
--- (who starts them there).
-function Contest.Visible()
-	return Contest.Current() ~= nil or SG.isCEO(SG.myName) or SG.demo == true
+-- The PvP tab's Contest view shows a contest only while it's coming up or running; once
+-- it's over it's gone from there (the winner's popup and the CEO's prize to-do stay).
+function Contest.IsOpen(c)
+	return c ~= nil and open(c)
 end
 
 -- The standings: one row per employee who scored, best first, and the company's total
@@ -630,6 +634,8 @@ function Contest.Tick()
 		announce(c)
 	end
 	finalize()
+	ns.Quota.Tick() -- the weekly quota (defined further down)
+	ns.Hunt.Tick()  -- hunt calls and results
 	if SG.isCEO(SG.myName) then
 		local u = Contest.Unpaid()
 		if u and not reminded[u.id] then
@@ -664,10 +670,15 @@ end
 ---------------------------------------------------------------------------
 -- Staff survey: R&D asks the staff what to build next. The question comes with the
 -- release (nothing for the guild master to set up); everyone votes in the window, one
--- vote per account (alts share the saved data, so they share the vote), and can change
--- it until the survey closes. Lives here rather than in a new file: a new file only loads
--- after a full restart.
---   Y|version|survey|voter|choice|u|signature   one account's vote (the latest u counts)
+-- ballot per account (alts share the saved data, so they share the ballot), ticking as
+-- many options as they like, and can change it until the survey closes. Lives here
+-- rather than in a new file: a new file only loads after a full restart.
+--   Y|version|survey|voter|choice|u|signature   one account's ballot (the latest u counts)
+-- choice: one option as its number (1-4, as 0.27.0 sends it), several as MULTI + one bit
+-- per option. 0.27.0 only knows 1-4, so it skips those until it's updated.
+-- An option that got built is retired (gone = true) rather than removed, so every
+-- ballot keeps its numbers: it's no longer shown, ticked or counted, and a ballot that
+-- only ticked it counts as no ballot, so that account is asked again.
 ---------------------------------------------------------------------------
 
 local Survey = {}
@@ -678,18 +689,102 @@ local SHOW_AFTER = 7 * 86400 -- results stay reachable this long after it closes
 -- The survey in this release. closes: 23 Dec 2026 00:00 UTC (the last day is 22 Dec).
 Survey.CURRENT = {
 	id = "rd1",
+	seen = "rd1:2", -- the popup's once-per-account mark; new when an option is retired, to ask again
 	question = "What should the lab build next?",
 	closes = 1797984000,
 	options = {
 		{ "More contests", "Class, zone and level hunts, a wall of past winners" },
 		{ "Arena night", "Last one standing in Gurubashi, sign-ups, winners list" },
-		{ "Company quota", "A weekly goal the whole guild fills: 16 / 25 gnomes" },
+		{ "Company quota", "A weekly goal the whole guild fills: 16 / 25 gnomes", gone = true }, -- built in 0.27.1
 		{ "Rival companies", "See which other guilds run the addon" },
 	},
 }
 
+-- The options still on the ballot: { i, option } in order.
+function Survey.Options()
+	local out = {}
+	for i, o in ipairs(Survey.CURRENT.options) do
+		if not o.gone then
+			out[#out + 1] = { i, o }
+		end
+	end
+	return out
+end
+
 local YFIELDS = { "survey", "voter", "choice", "u" }
 local YNUM = { choice = true, u = true }
+local MULTI = 100
+
+-- The options a ballot ticks, as { [i] = true }, or nil if it isn't a valid ballot.
+local function picksOf(choice)
+	local n = #Survey.CURRENT.options
+	choice = tonumber(choice)
+	if not choice or choice ~= math.floor(choice) then
+		return nil
+	end
+	if choice >= 1 and choice <= n then
+		return { [choice] = true }
+	end
+	local mask = choice - MULTI
+	if mask < 1 or mask >= 2 ^ n then
+		return nil
+	end
+	local set, bit = {}, 1
+	for i = 1, n do
+		if math.floor(mask / bit) % 2 == 1 then
+			set[i] = true
+		end
+		bit = bit * 2
+	end
+	return set
+end
+Survey.PicksOf = picksOf
+
+-- The ticks that still count (retired options dropped), or nil if none do.
+local function livePicks(choice)
+	local set = picksOf(choice)
+	if not set then
+		return nil
+	end
+	local live
+	for i in pairs(set) do
+		local o = Survey.CURRENT.options[i]
+		if o and not o.gone then
+			live = live or {}
+			live[i] = true
+		end
+	end
+	return live
+end
+
+-- Ticked options as one number: a single option as itself, so 0.27.0 still counts it.
+local function choiceOf(set)
+	local mask, count, only, bit = 0, 0, nil, 1
+	for i = 1, #Survey.CURRENT.options do
+		if set[i] and not Survey.CURRENT.options[i].gone then
+			mask, count, only = mask + bit, count + 1, i
+		end
+		bit = bit * 2
+	end
+	if count == 0 then
+		return nil
+	end
+	return count == 1 and only or MULTI + mask
+end
+
+-- "More contests", "More contests and Arena night", "A, B and C".
+local function namesOf(set)
+	local out = {}
+	for i, o in ipairs(Survey.CURRENT.options) do
+		if set[i] and not o.gone then
+			out[#out + 1] = o[1]
+		end
+	end
+	if #out < 2 then
+		return out[1] or ""
+	end
+	return table.concat(out, ", ", 1, #out - 1) .. " and " .. out[#out]
+end
 
 local function votes()
 	local id = Survey.CURRENT.id
@@ -734,13 +829,21 @@ function Survey.Voter()
 	return SG.myName
 end
 
--- This account's choice (1-4), or nil.
+-- This account's ballot as sent (see choice above), or nil if it hasn't voted (or only
+-- ticked a retired option).
 function Survey.MyChoice()
 	local v = votes()[Survey.Voter()]
-	return v and v.choice or nil
+	return v and livePicks(v.choice) and v.choice or nil
 end
 
--- Votes per option, the total, and the leading option (nil on a tie or no votes).
+-- The options this account ticked that still count, { [i] = true }, or nil.
+function Survey.MyPicks()
+	local v = votes()[Survey.Voter()]
+	return v and livePicks(v.choice) or nil
+end
+
+-- Ticks per option, the number of ballots, and the leading option (nil on a tie or none).
+-- Retired options stay at 0 and a ballot with nothing else on it isn't counted.
 function Survey.Results()
 	local n = #Survey.CURRENT.options
 	local counts, total = {}, 0
@@ -748,8 +851,11 @@ function Survey.Results()
 		counts[i] = 0
 	end
 	for _, v in pairs(votes()) do
-		if counts[v.choice] then
-			counts[v.choice] = counts[v.choice] + 1
+		local set = livePicks(v.choice)
+		if set then
+			for i in pairs(set) do
+				counts[i] = counts[i] + 1
+			end
 			total = total + 1
 		end
 	end
@@ -778,14 +884,18 @@ function Survey.Message(key)
 	return ("Y|%d|%s|%s"):format(SG.VERSION, raw, SG.sign("Y", raw))
 end
 
--- Cast or change this account's vote.
-function Survey.Vote(choice)
+-- Cast or change this account's ballot: the ticked options { [i] = true }, or one number.
+function Survey.Vote(picks)
 	if Survey.State() ~= "open" then
 		return false, "The staff survey has closed."
 	end
-	choice = math.floor(tonumber(choice) or 0)
-	if not Survey.CURRENT.options[choice] then
-		return false, "Pick one of the options first."
+	if type(picks) ~= "table" then
+		local i = math.floor(tonumber(picks) or 0)
+		picks = Survey.CURRENT.options[i] and { [i] = true } or {}
+	end
+	local choice = choiceOf(picks)
+	if not choice then
+		return false, "Tick at least one option first."
 	end
 	if SG.demo then
 		return true, "Demo mode: nothing was sent."
@@ -802,13 +912,13 @@ function Survey.Vote(choice)
 	ns.Sync.MarkHeard("vote", voter, v.u)
 	ns.Sync.Enqueue("vote", voter, true, true)
 	ns.UI.RefreshSurvey()
-	return true, ("Vote filed: %s."):format(Survey.CURRENT.options[choice][1])
+	return true, ("Vote filed: %s."):format(namesOf(picks))
 end
 
 function Survey.Receive(raw, sig)
 	local r = decodeWith("Y", raw, sig, YFIELDS, YNUM)
 	local s = Survey.CURRENT
-	if not r or not s or r.survey ~= s.id or r.voter == "" or not s.options[r.choice] then
+	if not r or not s or r.survey ~= s.id or r.voter == "" or not picksOf(r.choice) then
 		return
 	end
 	if r.u > SG.now() + 600 or r.u > s.closes + 600 then
@@ -832,4 +942,697 @@ function Survey.RelayList()
 		end
 	end
 	return out
+end
+
+---------------------------------------------------------------------------
+-- Company quota: one weekly goal for the whole company, set by the CEO with a bonus.
+-- Every gnome anyone harvests counts (the CEO's too); when the company reaches it,
+-- everyone gets a toast, and the bonus is shared evenly by everyone who chipped in
+-- (a gnome or an assist that week; not the CEO, who pays it from his memo's pay list).
+-- It repeats every week until the CEO changes it or turns it off: his copy carries it
+-- into each new week.
+--   O|version|week|target|bonus|by|paid|u|signature   one week's quota (bonus in gold)
+---------------------------------------------------------------------------
+
+do
+local Quota = {}
+ns.Quota = Quota
+
+local OFIELDS = { "week", "target", "bonus", "by", "paid", "u" }
+local ONUM = { week = true, target = true, bonus = true, paid = true, u = true }
+local MAX_TARGET, MAX_BONUS = 1000, 10000
+local KEEP_WEEKS = 6
+
+local function quotas()
+	SG.db.quotas = SG.db.quotas or {}
+	return SG.db.quotas
+end
+
+-- Who chipped in each week, as this copy saw it (assists aren't kept past their week).
+local function seenWho(week)
+	SG.db.quotaWho = SG.db.quotaWho or {}
+	SG.db.quotaWho[week] = SG.db.quotaWho[week] or {}
+	return SG.db.quotaWho[week]
+end
+
+function Quota.Get(week)
+	local q = quotas()[week]
+	if q and byCEO(q.by) then
+		return q
+	end
+	return nil
+end
+
+-- This week's quota, if one is set (target 0 means the CEO turned it off).
+function Quota.Current()
+	local q = Quota.Get(SG.weekId())
+	return q and q.target > 0 and q or nil
+end
+
+local function sortedNames(set)
+	local list = {}
+	for name in pairs(set) do
+		list[#list + 1] = name
+	end
+	table.sort(list)
+	return list
+end
+
+-- This week: the company's gnomes and who chipped in (names, the CEO left out).
+function Quota.Progress()
+	local cur = SG.weekId()
+	local count, who = 0, seenWho(cur)
+	for name, p in pairs(SG.db.players) do
+		local n, a = SG.weekCounts(p, cur)
+		count = count + n
+		if (n > 0 or a > 0) and not SG.isCEO(name) then
+			who[name] = true
+		end
+	end
+	return count, sortedNames(who)
+end
+
+-- Last week: its quota (or nil), the company's gnomes and who chipped in.
+function Quota.LastWeek()
+	local cur = SG.weekId()
+	local lw = cur - 7
+	local count, who = 0, {}
+	for name in pairs(seenWho(lw)) do
+		who[name] = true
+	end
+	for name, p in pairs(SG.db.players) do
+		local n = SG.lastWeekCount(p, cur)
+		count = count + n
+		local a = p.weekId == lw and (p.wa or 0) or 0
+		if (n > 0 or a > 0) and not SG.isCEO(name) then
+			who[name] = true
+		end
+	end
+	return Quota.Get(lw), count, sortedNames(who)
+end
+
+-- A share of the bonus, in copper (whole silver).
+function Quota.Share(q, n)
+	if not q or q.bonus <= 0 or n <= 0 then
+		return 0
+	end
+	return math.floor(q.bonus * 10000 / n / 100) * 100
+end
+
+function Quota.Version(key)
+	local q = quotas()[tonumber(key)]
+	return q and q.u or 0
+end
+
+function Quota.Message(key)
+	local q = quotas()[tonumber(key)]
+	if not q then
+		return nil
+	end
+	local raw = encodeWith(q, OFIELDS, ONUM)
+	return ("O|%d|%s|%s"):format(SG.VERSION, raw, SG.sign("O", raw))
+end
+
+local function share(q)
+	local old = quotas()[q.week]
+	q.u = math.max(SG.now(), (old and old.u or 0) + 1)
+	quotas()[q.week] = q
+	ns.Sync.MarkHeard("quota", tostring(q.week), q.u)
+	ns.Sync.Enqueue("quota", tostring(q.week), true, true)
+	ns.UI.RefreshSoon()
+end
+
+function Quota.Receive(raw, sig)
+	local q = decodeWith("O", raw, sig, OFIELDS, ONUM)
+	if not q or q.by == "" or q.u > SG.now() + 600 or q.target > MAX_TARGET or q.bonus > MAX_BONUS then
+		return
+	end
+	ns.Sync.MarkHeard("quota", tostring(q.week), q.u)
+	if SG.guildMaster and not SG.isCEO(q.by) then
+		return -- only the guild master sets the quota
+	end
+	local old = quotas()[q.week]
+	if old and q.u <= old.u then
+		return
+	end
+	quotas()[q.week] = q
+	ns.UI.RefreshSoon()
+end
+
+-- The last few weeks' quotas.
+function Quota.RelayList()
+	local out, cur = {}, SG.weekId()
+	for week in pairs(quotas()) do
+		if week >= cur - 21 then
+			out[#out + 1] = { "quota", tostring(week) }
+		end
+	end
+	return out
+end
+
+local function ceoOnlyQ()
+	if SG.isCEO(SG.myName) then
+		return nil
+	elseif not SG.guildMaster then
+		return "The guild roster hasn't loaded yet. Try again in a moment."
+	end
+	return "Only the guild master (CEO) sets the company quota."
+end
+
+-- Set this week's quota (and every week after it until changed): target gnomes, bonus gold.
+function Quota.Set(target, bonus)
+	local err = ceoOnlyQ()
+	if err then
+		return false, err
+	end
+	target, bonus = math.floor(tonumber(target) or 0), math.floor(tonumber(bonus) or 0)
+	if target < 1 or target > MAX_TARGET then
+		return false, ("The quota is a number of gnomes, 1 to %d: /gnomes quota 50 50 (50 gnomes, 50g bonus)."):format(MAX_TARGET)
+	elseif bonus < 0 or bonus > MAX_BONUS then
+		return false, ("The bonus is in gold, 0 to %d."):format(MAX_BONUS)
+	end
+	local cur = SG.weekId()
+	local old = quotas()[cur]
+	share({ week = cur, target = target, bonus = bonus, by = SG.myName, paid = old and old.paid or 0 })
+	return true, ("Company quota set: %d gnomes this week%s. It repeats every week until you change it (/gnomes quota off stops it)."):format(
+		target, bonus > 0 and (", bonus %dg shared by everyone who chips in"):format(bonus) or ", no bonus")
+end
+
+function Quota.Off()
+	local err = ceoOnlyQ()
+	if err then
+		return false, err
+	end
+	if not Quota.Current() then
+		return false, "There's no company quota this week."
+	end
+	local cur = SG.weekId()
+	share({ week = cur, target = 0, bonus = 0, by = SG.myName, paid = 0 })
+	return true, "Company quota off, from this week on."
+end
+
+-- Last week's bonus, mailed: mark it paid.
+function Quota.MarkPaid()
+	local err = ceoOnlyQ()
+	if err then
+		return false, err
+	end
+	local q, count, who = Quota.LastWeek()
+	if not q or q.target <= 0 or count < q.target or q.bonus <= 0 or #who == 0 then
+		return false, "No quota bonus is waiting to be paid."
+	elseif q.paid == 1 then
+		return false, "Last week's quota bonus is already marked paid."
+	end
+	local n = copy(q)
+	n.paid = 1
+	share(n)
+	return true, ("Marked last week's quota bonus paid (%s each to %d staff)."):format(SG.money(Quota.Share(q, #who)), #who)
+end
+
+-- "Company quota: 44 / 50 gnomes this week ..." for /gnomes quota.
+function Quota.StatusLines(last)
+	local lines = {}
+	if last then
+		local q, count, who = Quota.LastWeek()
+		if not q or q.target <= 0 then
+			return { "There was no company quota last week." }
+		end
+		lines[1] = ("Last week's quota: %d of %d gnomes, %s."):format(count, q.target, count >= q.target and "met" or "missed")
+		if count >= q.target and q.bonus > 0 then
+			lines[2] = ("Bonus %dg: %s each to %d staff%s."):format(q.bonus, SG.money(Quota.Share(q, #who)), #who,
+				q.paid == 1 and ", paid" or "")
+		end
+		lines[#lines + 1] = #who > 0 and ("Chipped in: " .. table.concat(who, ", ")) or "Nobody chipped in."
+		return lines
+	end
+	local q = Quota.Current()
+	if not q then
+		return { "No company quota this week." .. (SG.isCEO(SG.myName) and " /gnomes quota 50 50 sets one (50 gnomes, 50g bonus)." or "") }
+	end
+	local count, who = Quota.Progress()
+	lines[1] = ("Company quota: %d / %d gnomes this week%s."):format(count, q.target,
+		count >= q.target and ", met" or (", %d to go"):format(q.target - count))
+	local hunts, from = 0, 0
+	local weekStart = SG.now() + SG.secondsUntilReset() - 7 * 86400
+	for _, r in ipairs(ns.Hunt.Led(weekStart, SG.now() + 1)) do
+		hunts, from = hunts + r.hunts, from + r.gnomes
+	end
+	if hunts > 0 then
+		lines[#lines + 1] = ("Hunts this week: %d, bringing in %d gnome%s."):format(hunts, from, from == 1 and "" or "s")
+	end
+	if q.bonus > 0 then
+		lines[#lines + 1] = ("Bonus %dg, shared by everyone who chips in (a gnome or an assist)."):format(q.bonus)
+	end
+	lines[#lines + 1] = #who > 0 and ("Chipped in so far: " .. table.concat(who, ", ")) or "Nobody has chipped in yet."
+	return lines
+end
+
+local metShown
+local function checkMet()
+	local q = Quota.Current()
+	if not q or SG.demo then
+		return
+	end
+	local s = SG.db.settings
+	if s.quotaMet == q.week or metShown == q.week then
+		return
+	end
+	local count, who = Quota.Progress()
+	if count < q.target or InCombatLockdown() then
+		return -- in combat it waits for the next check
+	end
+	s.quotaMet, metShown = q.week, q.week
+	local line = q.bonus > 0 and ("Bonus %dg, shared by the %d who chipped in."):format(q.bonus, #who)
+		or "The whole company hit it. Well harvested."
+	ns.UI.ShowBanner(("QUOTA MET  ·  %d / %d gnomes"):format(count, q.target), line, function()
+		ns.UI.ShowView("week", true)
+	end, "gold", "OPEN")
+end
+Quota.CheckMet = checkMet
+
+-- Every 30 seconds: the CEO's copy carries the quota into a new week; everyone notes who
+-- chipped in and gets the toast once the company reaches it.
+function Quota.Tick()
+	if not SG.db or SG.demo then
+		return
+	end
+	local cur = SG.weekId()
+	if SG.isCEO(SG.myName) and not quotas()[cur] then
+		local latest
+		for week, q in pairs(quotas()) do
+			if week < cur and byCEO(q.by) and (not latest or week > latest.week) then
+				latest = q
+			end
+		end
+		if latest and latest.target > 0 then
+			share({ week = cur, target = latest.target, bonus = latest.bonus, by = SG.myName, paid = 0 })
+		end
+	end
+	Quota.Progress() -- notes who chipped in
+	for week in pairs(SG.db.quotaWho or {}) do
+		if week < cur - 7 * KEEP_WEEKS then
+			SG.db.quotaWho[week] = nil
+		end
+	end
+	checkMet()
+end
+end
+
+---------------------------------------------------------------------------
+-- Hunts: an officer (or the CEO) calls a hunting party: where (their zone, or one of the
+-- company's top hunting grounds), when (now or up to two hours ahead) and for how long
+-- (one or two hours). One at a time, planned or running. Everyone with the addon gets a
+-- callout and a toast with JOIN, which whispers the leader for an invite (not in a dungeon
+-- or battleground, never in combat), and again when a planned hunt starts. The hunt
+-- counts the company's gnomes harvested in that zone while it runs; at the end the
+-- hunters get the result, and the CEO's memo lists the hunts each officer led.
+--   U|version|id|by|zone|start|stop|u|signature   a hunt (ended early: stop = when;
+--                                                  called off before it started: stop = start)
+---------------------------------------------------------------------------
+
+do
+local Hunt = {}
+ns.Hunt = Hunt
+
+local UFIELDS = { "id", "by", "zone", "start", "stop", "u" }
+local UNUM = { start = true, stop = true, u = true }
+local SETTLE = 120      -- the result waits this long for late kill records
+local KEEP_DAYS = 9
+local SOON = 60         -- a hunt starting within a minute is called as starting now
+
+-- The form's choices: when it starts, how long it runs.
+Hunt.STARTS = { { 0, "Now" }, { 1800, "In 30 min" }, { 3600, "In 1 hour" }, { 7200, "In 2 hours" } }
+Hunt.LENGTHS = { { 3600, "1 hour" }, { 7200, "2 hours" } }
+local MAX_AHEAD, MAX_LENGTH = 7200, 7200
+
+local function hunts()
+	SG.db.hunts = SG.db.hunts or {}
+	return SG.db.hunts
+end
+
+local function leads(name)
+	return SG.demo or not SG.guildMaster or SG.isCEO(name) or SG.IsOfficer(name) == true
+end
+
+local function live(h, now)
+	now = now or SG.now()
+	return h.start <= now and now < h.stop
+end
+
+-- Planned or running (not over, not called off).
+local function on(h, now)
+	now = now or SG.now()
+	return h.stop > h.start and now < h.stop
+end
+
+local function calledOff(h)
+	return h.stop <= h.start
+end
+
+local function seen()
+	local s = SG.db.settings
+	s.huntsSeen = s.huntsSeen or {}
+	return s.huntsSeen
+end
+
+local function started()
+	local s = SG.db.settings
+	s.huntsStarted = s.huntsStarted or {}
+	return s.huntsStarted
+end
+
+-- The company's gnomes in the hunt's zone while it ran: count, hunters, and mine.
+function Hunt.Tally(h)
+	local n, who, mine = 0, {}, 0
+	for _, k in pairs(SG.db.kills or {}) do
+		if k.zone == h.zone and k.t >= h.start and k.t < h.stop then
+			n = n + 1
+			who[k.killer] = true
+			if k.killer == SG.myName then
+				mine = mine + 1
+			end
+		end
+	end
+	local staff = 0
+	for _ in pairs(who) do
+		staff = staff + 1
+	end
+	return n, staff, mine
+end
+
+-- Hunts running now, earliest first.
+function Hunt.Live()
+	local out, now = {}, SG.now()
+	for _, h in pairs(hunts()) do
+		if live(h, now) and leads(h.by) then
+			out[#out + 1] = h
+		end
+	end
+	table.sort(out, function(a, b) return a.start < b.start end)
+	return out
+end
+
+-- The hunt that's on (running, or planned and coming up), or nil. One at a time.
+function Hunt.Current()
+	local best, now = nil, SG.now()
+	for _, h in pairs(hunts()) do
+		if on(h, now) and leads(h.by) and (not best or h.start < best.start) then
+			best = h
+		end
+	end
+	return best
+end
+
+function Hunt.IsLive(h)
+	return h ~= nil and live(h)
+end
+
+-- Where a hunt can be called: here first (unless in a dungeon), then the company's top
+-- hunting grounds (the Zones view's order). { zone, label } pairs.
+function Hunt.Zones()
+	local out, have = {}, {}
+	local okI, inside = pcall(IsInInstance)
+	local okZ, here = pcall(GetZoneText)
+	here = okZ and SG.str(here) or nil
+	if here and here ~= "" and not (okI and inside) then
+		out[1] = { here, here .. "  (you're here)" }
+		have[here] = true
+	end
+	for _, row in ipairs(ns.Ledger.Zones()) do
+		if #out >= 6 then
+			break
+		end
+		if not have[row.zone] then
+			out[#out + 1] = { row.zone, ("%s  (%d gnome%s)"):format(row.zone, row.n, row.n == 1 and "" or "s") }
+			have[row.zone] = true
+		end
+	end
+	return out
+end
+
+-- Hunts started between two times, by leader: { name, hunts, gnomes }, most hunts first.
+function Hunt.Led(from, to)
+	local by = {}
+	for _, h in pairs(hunts()) do
+		if h.start >= from and h.start < to and leads(h.by) and not calledOff(h) then
+			local r = by[h.by] or { name = h.by, hunts = 0, gnomes = 0 }
+			r.hunts = r.hunts + 1
+			r.gnomes = r.gnomes + (Hunt.Tally(h))
+			by[h.by] = r
+		end
+	end
+	local list = {}
+	for _, r in pairs(by) do
+		list[#list + 1] = r
+	end
+	table.sort(list, function(a, b)
+		if a.hunts ~= b.hunts then
+			return a.hunts > b.hunts
+		end
+		return a.name < b.name
+	end)
+	return list
+end
+
+-- Not now: in a dungeon or battleground. (Combat waits and tries again.)
+local function away()
+	local okI, inside = pcall(IsInInstance)
+	return okI and inside
+end
+
+-- The call, once per hunt per account: the callout and the toast with JOIN. A planned hunt
+-- says when; one that's starting says it's on.
+local function call(h, tries)
+	if SG.demo or seen()[h.id] or h.by == SG.myName or not on(h) or away() then
+		return
+	end
+	if InCombatLockdown() then
+		if (tries or 0) < 20 then
+			C_Timer.After(15, function()
+				call(h, (tries or 0) + 1)
+			end)
+		end
+		return
+	end
+	local now = SG.now()
+	seen()[h.id] = true
+	local leader = SG.shortName(h.by)
+	local function join()
+		Hunt.Join(h)
+	end
+	if h.start > now + SOON then
+		ns.UI.Notice(leader .. " called a hunt", "gold", ("%s  ·  %s to %s"):format(h.zone, clock(h.start), clock(h.stop)),
+			"JOIN asks for an invite (top of the screen, or the Report page).")
+		ns.UI.ShowBanner(("HUNT PLANNED  ·  %s at %s"):format(h.zone, clock(h.start)), leader .. " called a hunt.", join, nil, "JOIN")
+	else
+		started()[h.id] = true
+		ns.UI.Notice(leader .. " initiated a hunt", "gold", ("%s  ·  until %s"):format(h.zone, clock(h.stop)),
+			"JOIN asks for an invite (top of the screen, or the Report page).")
+		ns.UI.ShowBanner("HUNTING PARTY  ·  " .. h.zone, leader .. " is leading a hunt.", join, nil, "JOIN")
+	end
+end
+
+-- Ask the leader for an invite: a whisper, sent on the player's click.
+function Hunt.Join(h)
+	local leader = SG.shortName(h.by)
+	local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage -- as Hall.lua
+	local ok = send ~= nil and pcall(send, "Reporting for the hunt. Invite please!", "WHISPER", nil, h.by)
+	SG.print(ok and ("Whispered %s for an invite."):format(leader) or ("Whisper %s for an invite."):format(leader))
+end
+
+function Hunt.Version(id)
+	local h = hunts()[id]
+	return h and h.u or 0
+end
+
+function Hunt.Message(id)
+	local h = hunts()[id]
+	if not h then
+		return nil
+	end
+	local raw = encodeWith(h, UFIELDS, UNUM)
+	return ("U|%d|%s|%s"):format(SG.VERSION, raw, SG.sign("U", raw))
+end
+
+local function share(h)
+	local old = hunts()[h.id]
+	h.u = math.max(SG.now(), (old and old.u or 0) + 1)
+	hunts()[h.id] = h
+	ns.Sync.MarkHeard("hunt", h.id, h.u)
+	ns.Sync.Enqueue("hunt", h.id, true, true)
+	ns.UI.RefreshSoon()
+end
+
+function Hunt.Receive(raw, sig)
+	local h = decodeWith("U", raw, sig, UFIELDS, UNUM)
+	if not h or h.id == "" or h.by == "" or h.zone == "" or h.u > SG.now() + 600 or h.stop < h.start
+		or h.stop - h.start > MAX_LENGTH or h.start > h.u + MAX_AHEAD + 600 then
+		return
+	end
+	ns.Sync.MarkHeard("hunt", h.id, h.u)
+	if not leads(h.by) then
+		return -- only officers and the CEO call hunts
+	end
+	local old = hunts()[h.id]
+	if old and h.u <= old.u then
+		return
+	end
+	hunts()[h.id] = h
+	if calledOff(h) and old and not calledOff(old) and seen()[h.id] and h.by ~= SG.myName then
+		ns.UI.ShowBanner("HUNT CALLED OFF  ·  " .. h.zone, SG.shortName(h.by) .. " called it off.")
+	else
+		call(h)
+	end
+	ns.UI.RefreshSoon()
+end
+
+function Hunt.RelayList()
+	local out, now = {}, SG.now()
+	for id, h in pairs(hunts()) do
+		if h.stop > now - KEEP_DAYS * 86400 then
+			out[#out + 1] = { "hunt", id }
+		end
+	end
+	return out
+end
+
+-- Call a hunt. o: { zone (nil: where I am), startIn (seconds, 0 = now), length (seconds) }.
+function Hunt.Start(o)
+	o = o or {}
+	if not (SG.isCEO(SG.myName) or SG.IsOfficer(SG.myName) == true) then
+		return false, "Officers and the CEO call hunts. Ask one to lead one."
+	end
+	local zone = o.zone
+	if not zone or zone == "" then
+		if away() then
+			return false, "Call a hunt here from the open world, or pick one of the hunting grounds."
+		end
+		local okZ, here = pcall(GetZoneText)
+		zone = okZ and SG.str(here) or nil
+		if not zone or zone == "" then
+			return false, "Couldn't tell which zone you're in. Try again in a moment."
+		end
+	end
+	zone = zone:gsub("|", "")
+	local startIn = math.max(0, math.min(MAX_AHEAD, math.floor(tonumber(o.startIn) or 0)))
+	local length = math.max(1800, math.min(MAX_LENGTH, math.floor(tonumber(o.length) or 3600)))
+	local now = SG.now()
+	for _, h in pairs(hunts()) do
+		if on(h, now) and leads(h.by) then -- one at a time, for the whole company
+			local when = live(h, now) and ("on until " .. clock(h.stop)) or ("planned for " .. clock(h.start))
+			if h.by == SG.myName then
+				return false, ("Your hunt in %s is %s. /gnomes hunt end ends it."):format(h.zone, when)
+			end
+			return false, ("%s's hunt in %s is %s: join that one."):format(SG.shortName(h.by), h.zone, when)
+		end
+	end
+	local id = now .. "." .. SG.sign("id", SG.myName):sub(1, 6)
+	local h = { id = id, by = SG.myName, zone = zone, start = now + startIn, stop = now + startIn + length }
+	seen()[id] = true
+	share(h)
+	-- The leader sees it too: the callout and a toast that opens the Report page.
+	local function open()
+		ns.UI.ShowView("week", true)
+	end
+	if startIn > SOON then
+		ns.UI.Notice("You called a hunt", "gold", ("%s  ·  %s to %s"):format(h.zone, clock(h.start), clock(h.stop)),
+			"Everyone with the addon got the call. Invites come to you by whisper.")
+		ns.UI.ShowBanner(("HUNT PLANNED  ·  %s at %s"):format(h.zone, clock(h.start)), "Everyone got the call. Invites come by whisper.",
+			open, nil, "OPEN")
+	else
+		started()[id] = true
+		ns.UI.Notice("You initiated a hunt", "gold", ("%s  ·  until %s"):format(h.zone, clock(h.stop)),
+			"Everyone with the addon got the call. Invites come to you by whisper.")
+		ns.UI.ShowBanner("HUNT CALLED  ·  " .. h.zone, "Everyone got the call. Invites come by whisper.", open, nil, "OPEN")
+	end
+	ns.UI.RefreshSoon()
+	if startIn > SOON then
+		return true, ("Hunt planned in %s, %s to %s. Everyone with the addon got the call."):format(h.zone, clock(h.start), clock(h.stop))
+	end
+	return true, ("Hunt called in %s until %s. Everyone with the addon got the call; invites come to you by whisper."):format(
+		h.zone, clock(h.stop))
+end
+
+-- End my hunt early, or call it off before it starts.
+function Hunt.End()
+	local now = SG.now()
+	for _, h in pairs(hunts()) do
+		if h.by == SG.myName and on(h, now) then
+			local n = copy(h)
+			if live(h, now) then
+				n.stop = now
+				share(n)
+				return true, ("Hunt in %s ended."):format(h.zone)
+			end
+			n.stop = n.start
+			share(n)
+			return true, ("Called off your hunt in %s."):format(h.zone)
+		end
+	end
+	return false, "You aren't leading a hunt."
+end
+
+-- "Hunt on: Hillsbrad Foothills, led by Lih Zaddi, 3 gnomes so far, until 21:40."
+function Hunt.StatusLines()
+	local h = Hunt.Current()
+	if not h then
+		return { "No hunt on right now." .. ((SG.isCEO(SG.myName) or SG.IsOfficer(SG.myName) == true)
+			and " CALL A HUNT on the Report page calls one." or " Officers call them.") }
+	end
+	if not live(h) then
+		return { ("Hunt planned: %s, %s to %s, led by %s."):format(h.zone, clock(h.start), clock(h.stop), SG.shortName(h.by)) }
+	end
+	local n = Hunt.Tally(h)
+	return { ("Hunt on: %s, led by %s, %d gnome%s so far, until %s."):format(h.zone, SG.shortName(h.by), n,
+		n == 1 and "" or "s", clock(h.stop)) }
+end
+
+-- Every 30 seconds: calls that arrived while busy, a planned hunt starting (a toast for
+-- whoever got its call, and its leader), and the result for the hunters once a hunt has
+-- ended and its late kills are in.
+function Hunt.Tick()
+	if not SG.db or SG.demo then
+		return
+	end
+	local now, s = SG.now(), SG.db.settings
+	s.huntsDone = s.huntsDone or {}
+	for id, h in pairs(hunts()) do
+		if on(h, now) and leads(h.by) then
+			if not seen()[id] then
+				call(h) -- arrived while in a dungeon or before the roster was in
+			elseif live(h, now) and not started()[id] and not InCombatLockdown() then
+				started()[id] = true
+				if h.by == SG.myName then
+					ns.UI.ShowBanner("HUNT STARTING  ·  " .. h.zone, "Your hunt starts now. Invites come by whisper.", function()
+						ns.UI.ShowView("week", true)
+					end, nil, "OPEN")
+				elseif not away() then
+					ns.UI.ShowBanner("HUNTING PARTY  ·  " .. h.zone, SG.shortName(h.by) .. "'s hunt is starting.", function()
+						Hunt.Join(h)
+					end, nil, "JOIN")
+				end
+			end
+		elseif not s.huntsDone[id] and not calledOff(h) and now >= h.stop + SETTLE and now - h.stop < 86400
+			and leads(h.by) and not InCombatLockdown() then
+			s.huntsDone[id] = true
+			local n, staff, mine = Hunt.Tally(h)
+			if h.by == SG.myName or mine > 0 then
+				local mins = math.max(1, math.floor((h.stop - h.start) / 60 + 0.5))
+				local q = ns.Quota.Current()
+				local after = "All count for the company."
+				if q then
+					local count = ns.Quota.Progress()
+					after = ("Quota: %d / %d."):format(count, q.target)
+				end
+				local line = n > 0 and ("%d gnome%s in %d minutes by %d staff. %s"):format(n, n == 1 and "" or "s", mins, staff, after)
+					or "No gnomes this time. The lab thanks you for trying."
+				ns.UI.ShowBanner("HUNT OVER  ·  " .. h.zone, line)
+			end
+		end
+		if h.stop < now - KEEP_DAYS * 86400 then
+			hunts()[id] = nil
+			seen()[id], started()[id], s.huntsDone[id] = nil, nil, nil
+		end
+	end
+end
 end

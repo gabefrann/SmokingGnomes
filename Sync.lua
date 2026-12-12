@@ -99,6 +99,10 @@ local function messageFor(item)
 		return ns.Contest.KillMessage(item.key)
 	elseif item.kind == "vote" then
 		return ns.Survey.Message(item.key)
+	elseif item.kind == "quota" then
+		return ns.Quota.Message(item.key)
+	elseif item.kind == "hunt" then
+		return ns.Hunt.Message(item.key)
 	end
 end
 
@@ -129,6 +133,10 @@ local function versionOf(kind, key)
 		return ns.Contest.KillVersion(key)
 	elseif kind == "vote" then
 		return ns.Survey.Version(key)
+	elseif kind == "quota" then
+		return ns.Quota.Version(key)
+	elseif kind == "hunt" then
+		return ns.Hunt.Version(key)
 	end
 	return ns.Bounty.Version(kind, key)
 end
@@ -312,6 +320,13 @@ local function relayAll(first, since)
 	end
 	-- The staff survey's votes (one small record per account).
 	for _, rec in ipairs(ns.Survey.RelayList()) do
+		Sync.Enqueue(rec[1], rec[2])
+	end
+	-- The company quota of the last few weeks, and the hunts of the last nine days.
+	for _, rec in ipairs(ns.Quota.RelayList()) do
+		Sync.Enqueue(rec[1], rec[2])
+	end
+	for _, rec in ipairs(ns.Hunt.RelayList()) do
 		Sync.Enqueue(rec[1], rec[2])
 	end
 	local kills = ns.Ledger.RelayList(since)
@@ -727,6 +742,10 @@ function Sync.OnMessage(prefix, text, channel, sender)
 		ns.Contest.ReceiveKill(table.concat(p, "|", 3, #p - 1), p[#p])
 	elseif kind == "Y" then
 		ns.Survey.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
+	elseif kind == "O" then
+		ns.Quota.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
+	elseif kind == "U" then
+		ns.Hunt.Receive(table.concat(p, "|", 3, #p - 1), p[#p])
 	elseif kind == "S" and #p == 6 then
 		-- S|version|name|class|level|map: a gnome a guildmate just spotted (gank mode)
 		Sync.MarkHeard("spot", p[3], 1)

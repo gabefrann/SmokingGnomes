@@ -99,20 +99,47 @@ Human Resources runs a race between the officers: whoever brings in the most new
 
 ## Contests
 The CEO (guild master) runs timed hunts with a prize: a "Night Elf Druid Hunt" tonight, a "Gnome Harvest" all weekend.
-- **Setting one up:** PvP tab, **Contest** view, **NEW CONTEST** (or `/gnomes contest new`). The form has three rows: the target race and class (one of each, or "Any"), when it starts (now or up to 24 hours later) and how long it runs (1 hour to a week), and the prize in gold with a "fair fights only" switch. The name comes from the targets. One contest runs at a time.
+- **Setting one up:** PvP tab, **Contest** view, **NEW CONTEST** (or `/gnomes contest new`). The form has three rows: the target race and class (one of each, or "Any"; every race and class the Alliance plays on Forever, Skyborne and Shaman included), when it starts (now or up to 24 hours later) and how long it runs (1 hour to a week), and the prize in gold with a "fair fights only" switch. The name comes from the targets. One contest runs at a time.
 - **Scoring:** killing blows by you or your pet on the targets, in the open world (not battlegrounds), during the contest. Points are the weekly board's: fair fights score more. With "fair fights only" on, grey kills don't count at all. Ties go to more kills, then to whoever got there first. Group assists don't count; a groupmate running the addon scores their own killing blows.
 - **The CEO is the referee:** he doesn't compete, and his own kills only add to the company total. He can end a contest early (**END NOW**) or call off one that hasn't started.
 - **Popups:** when a contest is set for later, when it starts (or when you log in during one), on each of your contest kills ("Druid Hunt: 2nd, 0.5 behind Grimtusk"; on a gnome kill this replaces the line under "Gnome smoked!"), and for the winner, two minutes after the end. Nothing is posted in guild chat.
 - **The prize:** the CEO's addon names the winner. He mails the gold, then clicks the winner's row (marked TO PAY) or types `/gnomes contest paid`; the winner gets a popup. Unpaid prizes are on his weekly memo and in a chat reminder at login.
-- **The Contest view** is on the PvP tab (next to Players and Zones) while a contest is coming up or running, and for a week after it ends. The CEO always has it.
+- **The Contest view** is on the PvP tab, next to Players and Zones. It shows the contest that's coming up or running, or "No contest on" (the CEO starts one there). Once a contest is over it's gone from the view; the winner's popup and the CEO's prize to-do stay.
 - Only players on this version or later take part; older copies ignore contest records.
+
+## Company quota
+One weekly goal for the whole company, so every gnome counts for something even if you'll never top the board.
+- **Setting it:** the CEO types `/gnomes quota 50 50`: 50 gnomes this week, a 50g bonus. It repeats every week until he changes it or types `/gnomes quota off`. Only the CEO sets it.
+- **What counts:** every gnome anyone in the company harvests that week (the CEO's too). The Report tab's This week view shows a gold **Company quota** bar under your own (44 / 50 gnomes, 6 to go), and the footer says the bonus and how many have chipped in. Hover the bar for the names and this week's hunts ("Hunts this week: 2, bringing in 11 gnomes").
+- **Met:** everyone gets a **QUOTA MET** toast. The bonus is shared evenly by everyone who chipped in that week: a gnome or an assist (not the CEO, who pays it). It goes on his weekly memo's pay list ("Quota: 10 staff, 5g each"); once mailed, `/gnomes quota paid`. `/gnomes quota last` lists who chipped in last week.
+- Nothing is posted in guild chat.
+
+## Hunts (officers)
+An officer gets people out hunting together. No prizes, nothing to set up.
+- **Calling one:** an officer (or the CEO) clicks **CALL A HUNT**, under the Report page's description on This week (or types `/gnomes hunt`). A short form asks **where** (the zone you're in, or one of the company's top hunting grounds from the Zones view), **when** (now, or in 30 minutes, 1 or 2 hours) and **for how long** (1 or 2 hours). It starts on here, now, one hour, so **CALL THE HUNT** right away is two clicks. Contests stay on the PvP tab; hunts are on This week.
+- **One at a time:** a planned or running hunt is the one hunt on for the whole company; once it ends, an officer can call the next right away. **END** on the band (or `/gnomes hunt end`) ends it early, or calls off one that hasn't started (everyone who got the call is told).
+- **The call:** everyone with the addon gets a callout ("Lih Zaddi initiated a hunt", or "Lih Zaddi called a hunt · Riverglades · 22:40 to 23:40" for a planned one) and a toast with a **JOIN** button that whispers the leader for an invite. A planned hunt calls again when it starts. Nobody gets them in a dungeon or battleground or in combat; they come once they're out, while the hunt is still on. The leader gets the callout too, a toast that opens the page, and another when a planned hunt starts.
+- **On the Report page:** the hunt takes the Employee of the Week band's place on This week: "Hunt in Riverglades at 22:40 · starts in 58m" while it's planned, then "Hunt in Riverglades", who's leading, the gnomes so far and the time left, with **JOIN** (or **END** for the leader). JOIN works before it starts, so the leader can invite people ahead of time.
+- **The result:** the hunt counts the company's gnomes harvested in that zone while it runs. Afterwards the leader and everyone who scored in it get a **HUNT OVER** toast (7 gnomes in 60 minutes by 5 staff, and where the quota stands if one is set). Hunts feed the company quota: their gnomes count, and everyone in the hunting group running the addon gets an assist for the group's kills, so they chip in for the bonus too.
+- **The CEO's memo** lists the hunts each officer led last week.
+
+## The CEO's reminder
+Once a day, about a minute after the CEO logs in, a **CEO TO-DO** toast says if there's no contest this week or no company quota set yet. **START** opens the contest form. Nothing shows once both are in place.
 
 ## Staff survey
 R&D asks the staff what to build next. The question ships with the addon, so nobody has to set anything up.
-- **Voting:** about a minute after you log in, the survey pops up once per account (it waits until you're out of combat and the weekly memo is closed). Pick an option and **CAST VOTE**; **CHANGE VOTE** works until it closes. Later, the small survey tab at the end of the tab row (with a gold dot until you've voted) or `/gnomes survey` opens it.
-- **One vote per account:** voting on an alt changes the account's vote instead of adding one.
-- **Results:** shown after you vote, and to everyone once it closes, for a week. Votes are signed and relayed like kill counts, so people who were offline still get them. Nothing is posted in guild chat.
+- **Voting:** about a minute after you log in, the survey pops up once per account (it waits until you're out of combat and the weekly memo and the bulletin are out of the way). Tick as many options as you like and **CAST VOTE**; **CHANGE VOTE** works until it closes. Later, the small survey tab at the end of the tab row (with a gold dot until you've voted) or `/gnomes survey` opens it.
+- **One ballot per account:** voting on an alt changes the account's ballot instead of adding one. Each ticked option gets one vote from it.
+- **Results:** shown after you vote, and to everyone once it closes, for a week: the votes for each option and how many ballots were filed. Votes are signed and relayed like kill counts, so people who were offline still get them. Nothing is posted in guild chat.
+- **Older copies:** a ballot with one tick counts everywhere. One with several ticks only shows on copies from 0.27.1 on; 0.27.0 skips it until it's updated.
 - The first survey, "What should the lab build next?", closes on 22 December 2026.
+- **Built options leave:** Company quota was built in 0.27.1, so it's off the ballot and its votes don't count. Anyone whose only tick was Company quota gets the survey once more to pick again. Copies on 0.27.0 still show it until they update.
+
+## Company bulletin
+- After each update, a small note slides in at the top of the screen once, about 40 seconds after you log in (after the weekly memo, never in combat): **NEW FROM R&D**, how many changes, and how many jobs are yours. It blocks nothing and fades after 15 seconds (it stays while the mouse is over it). **READ** (or a click anywhere on it) opens the bulletin card; right-click puts it away.
+- The card lists **What's new**, one line each, and what to do about it. The guild master gets a **CEO to-do** list (commands to type, the CEO's decisions) and officers get theirs, above the to-dos for everyone. Each is shown once per account, and an alt seeing the news first doesn't use up the CEO's list. Someone who skipped versions gets the notes for all of them.
+- `/gnomes news` opens the latest card again. A fresh install starts with the welcome page instead.
+- Every release has one: the release build refuses a version without its bulletin notes (`News.NOTES` in Core.lua).
 
 ## Repeat customers
 - Every gnome kill is shared with the guild as a small signed record.
@@ -228,11 +255,15 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 | `/gnomes hiring level <level>` | CEO: the level recruits must reach to count (20 unless set; 1 for any level) |
 | `/gnomes hiring approve <name>` / `strike <name>` | CEO: approve a recruit past their 7 days, or strike one |
 | `/gnomes hiring paid` | CEO: mark the latest recruiting prize as paid |
-| `/gnomes contest` | Open the contest (PvP tab, Contest view) |
+| `/gnomes contest` | The PvP tab's Contest view: the contest that's on, or "No contest on" (the CEO starts one there) |
 | `/gnomes contest new` | CEO: the form to start a contest (targets, start, length, prize) |
 | `/gnomes contest end` | CEO: end the running contest now, or call off one that hasn't started |
 | `/gnomes contest paid` | CEO: mark the latest contest prize as paid |
+| `/gnomes quota` | The company quota: where it stands this week and who chipped in (`last`: last week's) |
+| `/gnomes quota 50 50` | CEO: set the weekly quota (gnomes) and its bonus (gold); it repeats each week. `off` stops it, `paid` marks last week's bonus paid |
+| `/gnomes hunt` | Officers and the CEO: the form to call a hunt (where, when, how long; `end` ends or calls off yours). Everyone: opens the Report page, where JOIN asks for an invite |
 | `/gnomes survey` | Open the staff survey: vote on what R&D builds next, or see the results |
+| `/gnomes news` | The company bulletin: what the last update changed, and your to-dos |
 | `/gnomes who` | Officers: who in the guild has the addon and which version, plus guildmates online without it and how many have never been seen with it |
 | `/gnomes toast` | Turn popups on or off |
 | `/gnomes gank` | Gank mode on or off |
@@ -256,6 +287,7 @@ Keep `## Version: @project-version@` in the `.toc`; the release build fills it i
 | `/gnomes test promo` | Show a fake promotion popup |
 | `/gnomes test commendation` | Show a fake commendation popup. Nothing is earned. |
 | `/gnomes test contest` | Show a fake contest kill popup. Nothing is recorded. |
+| `/gnomes test news` | Show the update toast for the latest bulletin. Nothing is marked seen. |
 | `/gnomes test hiring` | Print the guild log's recent joins and who invited them, and show a fake "New hire" popup. Nothing is recorded. |
 | `/gnomes check` | Self-test the anti-tamper signing |
 

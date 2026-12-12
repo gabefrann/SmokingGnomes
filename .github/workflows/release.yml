@@ -27,6 +27,17 @@ jobs:
           lua5.1 tests/awards_test.lua .
           lua5.1 tests/client_test.lua .
 
+      # Every release tells the guild what changed and the CEO what to do: the company
+      # bulletin's newest entry (ns.News.NOTES in Core.lua) must be this version.
+      - name: Company bulletin for this version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NEWEST=$(grep -m1 -oP '^\s*version = "\K[0-9.]+' Core.lua || true)
+          if [ "$NEWEST" != "$VERSION" ]; then
+            echo "::error::The company bulletin's newest entry is '${NEWEST}', not ${VERSION}. Add notes for ${VERSION} at the top of News.NOTES in Core.lua."
+            exit 1
+          fi
+
       - name: Build the addon zip
         run: |
           VERSION="${GITHUB_REF_NAME}"

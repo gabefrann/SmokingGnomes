@@ -32,6 +32,158 @@ function SG.newer(a, b)
 	end
 	return false
 end
+
+do
+---------------------------------------------------------------------------
+-- Company bulletin: once after each update, what changed and what to do. The CEO gets his
+-- own to-do list (officers theirs) above everyone's. Every release adds an entry at the
+-- top of NOTES: the release build refuses a version without one.
+-- An entry: { version = "x.y.z", new = { changes }, all = { everyone's to-dos },
+-- ceo = { ... }, officer = { ... } }. A line is text, or { text, till = time } to drop it
+-- after then, with done = function to drop it once it's done.
+---------------------------------------------------------------------------
+local News = {}
+ns.News = News
+local GOLD = "|cffffd100" -- commands in gold
+local SURVEY_END = 1797984000 -- the first staff survey closes (23 Dec 2026 00:00 UTC)
+local function voted()
+	return ns.Survey ~= nil and ns.Survey.MyChoice() ~= nil
+end
+
+News.NOTES = {
+	{
+		version = "0.27.1",
+		-- One line each: the toast says how many, the card lists them.
+		new = {
+			"Company quota: one weekly goal for everyone.",
+			"Hunts: officers call a hunting party.",
+			"Recruits count from level 20.",
+			"Employee of the Month medal, from January.",
+			{ "Survey: tick several. The quota's built, so it's off.", till = SURVEY_END },
+			"Contests can target Shamans and the Skyborne.",
+		},
+		all = {
+			{ "Vote by 22 Dec: " .. GOLD .. "/gnomes survey|r", till = SURVEY_END, done = voted },
+			"Restart the game once, so the new medal loads.",
+		},
+		ceo = {
+			"Set the quota: " .. GOLD .. "/gnomes quota 50 50|r (gnomes, gold).",
+			{ "Remind the staff to update and vote.", till = SURVEY_END },
+		},
+		officer = {
+			"Lead a hunt: CALL A HUNT on the Report page.",
+			"Your invites count once they reach level 20.",
+		},
+	},
+}
+
+-- "ceo", "officer" or "staff"; nil until the guild roster has been read.
+function News.Role()
+	if not SG.guildMaster then
+		return (IsInGuild and not IsInGuild()) and "staff" or nil
+	end
+	if SG.isCEO(SG.myName) then
+		return "ceo"
+	elseif SG.IsOfficer and SG.IsOfficer(SG.myName) then
+		return "officer"
+	end
+	return "staff"
+end
+
+local function seen()
+	local s = SG.db.settings
+	s.news = s.news or {}
+	return s.news
+end
+
+local function live(item, now)
+	if type(item) ~= "table" then
+		return item
+	end
+	if (item.till and now >= item.till) or (item.done and item.done()) then
+		return nil
+	end
+	return item[1]
+end
+
+-- The bulletin for a role: entries newer than `since` (nil: the latest only), newest
+-- first, never one newer than this copy. { version, from, new = {}, todo = {}, mine = n }
+-- (mine: how many to-dos are the role's own), or nil if nothing's left to say.
+function News.Build(role, since)
+	local now = SG.now()
+	local b = { new = {}, todo = {}, mine = 0 }
+	local everyone = {}
+	for _, e in ipairs(News.NOTES) do
+		if not SG.newer(e.version, SG.RELEASE) then
+			if (since and not SG.newer(e.version, since)) or (not since and b.version) then
+				break -- newest first: the rest are older
+			end
+			b.version = b.version or e.version
+			b.from = e.version
+			for _, it in ipairs(e.new or {}) do
+				b.new[#b.new + 1] = live(it, now)
+			end
+			for _, it in ipairs(role ~= "staff" and e[role] or {}) do
+				local t = live(it, now)
+				if t then
+					b.todo[#b.todo + 1] = t
+					b.mine = b.mine + 1
+				end
+			end
+			for _, it in ipairs(e.all or {}) do
+				everyone[#everyone + 1] = live(it, now)
+			end
+		end
+	end
+	for _, t in ipairs(everyone) do
+		b.todo[#b.todo + 1] = t
+	end
+	if not b.version or (#b.new == 0 and #b.todo == 0) then
+		return nil, b.version
+	end
+	return b
+end
+
+-- After an update: the bulletin this character hasn't seen yet, or nil. Each role keeps its
+-- own mark, so an alt seeing the news first doesn't use up the CEO's to-do list. Someone
+-- upgrading from before the bulletin existed gets the latest entry.
+function News.Pending(role)
+	if SG.RELEASE == "dev" then
+		return nil
+	end
+	local since = seen()[role]
+	if since and not SG.newer(SG.RELEASE, since) then
+		return nil
+	end
+	local b, version = News.Build(role, since)
+	if not b then
+		News.MarkSeen(role, version or SG.RELEASE) -- nothing for this role: don't look again
+	end
+	return b
+end
+
+-- Marks a version seen for the role, and for everyone's part (shown to every role).
+function News.MarkSeen(role, version)
+	if version == "dev" then
+		return
+	end
+	local s = seen()
+	for _, r in ipairs({ role, "staff" }) do
+		if not s[r] or SG.newer(version, s[r]) then
+			s[r] = version
+		end
+	end
+end
+
+-- A fresh install: the welcome page explains everything, so no bulletin until the next update.
+function News.MarkAll()
+	if SG.RELEASE ~= "dev" then
+		local s = seen()
+		s.ceo, s.officer, s.staff = SG.RELEASE, SG.RELEASE, SG.RELEASE
+	end
+end
+end
+
 SG.PREFIX = "SmokingGnomes"
 SG.ACCENT = "4cb56b"
 
@@ -219,6 +371,7 @@ end
 ---------------------------------------------------------------------------
 
 local function initDB()
+	SG.fresh = SmokingGnomesDB == nil -- first time on this account (no bulletin then)
 	SmokingGnomesDB = SmokingGnomesDB or {}
 	local db = SmokingGnomesDB
 	if db.schema ~= 2 then
@@ -1434,11 +1587,15 @@ local HELP = {
 	"/gnomes hiring approve | strike <name>  CEO: count a recruit after their 7 days, or strike one (an alt, not a real recruit)",
 	"/gnomes hiring paid  CEO: mark the latest recruiting prize as paid",
 	"/gnomes hiring level <level>  CEO: recruits count once they reach this level (20 unless set; 1 for any level)",
-	"/gnomes contest  the guild master's contests (PvP tab, Contest); the CEO starts one there",
+	"/gnomes contest  the contest that's on (its standings); the CEO: the form to start one",
 	"/gnomes contest new  CEO: the form to start one (targets, time, prize)",
 	"/gnomes contest end  CEO: end the running contest now (or call off one that hasn't started)",
 	"/gnomes contest paid  CEO: mark the latest contest prize as paid",
+	"/gnomes quota  the company quota: where it stands this week, and who chipped in (last: last week's)",
+	"/gnomes quota <gnomes> <gold>  CEO: set the weekly quota and its bonus, like 50 50; it repeats every week (off stops it, paid marks last week's bonus paid)",
+	"/gnomes hunt  officers and the CEO: the form to call a hunt (where, when, how long; end: end or call off yours); everyone: the Report page, where JOIN asks for an invite",
 	"/gnomes survey  the staff survey: vote on what R&D builds next",
+	"/gnomes news  the company bulletin: what the last update changed and what to do",
 	"/gnomes spies  list suspected corporate spies",
 	"/gnomes spy <full name> [gold]  officers: report a corporate spy, e.g. Legs Dogman 50g (or target the player)",
 	"/gnomes spy cancel <name>  officers: withdraw your report",
@@ -1462,6 +1619,7 @@ local HELP = {
 	"/gnomes test eotw  show the weekly Employee of the Week guild chat line (not posted)",
 	"/gnomes test hiring  what the recruiting race reads from the guild log, and a New hire popup (nothing is sent)",
 	"/gnomes test contest  show a fake contest kill popup",
+	"/gnomes test news  show the update toast for the latest bulletin (nothing is marked seen)",
 	"/gnomes check  self-test the anti-tamper signing",
 }
 
@@ -1647,6 +1805,10 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		SG.print(text)
 	elseif cmd == "survey" or cmd == "vote" or cmd == "poll" then
 		ns.UI.ShowSurvey()
+	elseif cmd == "news" or cmd == "bulletin" or cmd == "whatsnew" or cmd == "changes" then
+		-- The latest bulletin again, with this character's to-do list.
+		local role = ns.News.Role() or "staff"
+		ns.UI.ShowNews((ns.News.Build(role, nil)), role)
 	elseif cmd == "contest" or cmd == "contests" then
 		-- The guild master's contests. Everyone: the board. The CEO: end one early, mark a prize paid.
 		local sub = ((msg or ""):match("^%s*%S+%s+(%S+)") or ""):lower()
@@ -1659,10 +1821,45 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 		elseif sub == "paid" then
 			ok, text = ns.Contest.MarkPaid()
 		else
-			ns.UI.ShowView("contest", true)
+			ns.UI.ShowView("contest", true) -- the one that's on, or "No contest on" (the CEO: NEW CONTEST)
 			return
 		end
 		SG.print(text)
+	elseif cmd == "quota" then
+		-- The company quota. Everyone: where it stands. The CEO: set it, turn it off, mark paid.
+		local args = ((msg or ""):match("^%s*%S+%s*(.*)$") or ""):lower()
+		local a, b = args:match("^(%d+)%s*g?%s*(%d*)")
+		local ok, text
+		if a then
+			ok, text = ns.Quota.Set(tonumber(a), tonumber(b) or 0)
+		elseif args == "off" or args == "stop" then
+			ok, text = ns.Quota.Off()
+		elseif args == "paid" then
+			ok, text = ns.Quota.MarkPaid()
+		else
+			for _, line in ipairs(ns.Quota.StatusLines(args == "last")) do
+				SG.print(line)
+			end
+			return
+		end
+		SG.print(text)
+	elseif cmd == "hunt" or cmd == "hunts" then
+		-- Hunts, on the Report page's band. Officers and the CEO: call one where you are (or end
+		-- yours). Everyone: the page, where JOIN asks for an invite.
+		local sub = ((msg or ""):match("^%s*%S+%s+(%S+)") or ""):lower()
+		if sub == "end" or sub == "stop" then
+			local _, text = ns.Hunt.End()
+			SG.print(text)
+		elseif sub == "" and cmd == "hunt" and (SG.isCEO(SG.myName) or SG.IsOfficer(SG.myName) == true)
+			and not ns.Hunt.Current() then
+			ns.UI.ShowView("huntform", true) -- where, when, how long
+			return
+		elseif not ns.Hunt.Current() then
+			for _, line in ipairs(ns.Hunt.StatusLines()) do
+				SG.print(line)
+			end
+		end
+		ns.UI.ShowView("week", true)
 	elseif cmd == "who" then
 		-- Guild master, officers and dev builds: who has the addon, and who doesn't yet.
 		local officer = SG.IsOfficer(SG.myName)
@@ -1767,6 +1964,15 @@ SlashCmdList.SMOKINGGNOMES = function(msg)
 			#s.missing, #s.missing > 0 and table.concat(s.missing, ", ") or "nobody"))
 	elseif cmd == "test" and (msg or ""):lower():find("contest", 1, true) then
 		ns.Contest.Test()
+	elseif cmd == "test" and (msg or ""):lower():find("news", 1, true) then
+		-- The update toast for the latest bulletin, as after an update. Nothing is marked seen.
+		local role = ns.News.Role() or "staff"
+		local b = ns.News.Build(role, nil)
+		if b then
+			ns.UI.ShowNewsToast(b, role)
+		else
+			SG.print("Nothing new from R&D in this version.")
+		end
 	elseif cmd == "test" and (msg or ""):lower():find("hiring", 1, true) then
 		-- What the recruiting race reads from the guild log, and a "New hire" popup. Nothing is sent.
 		ns.Hiring.Debug()

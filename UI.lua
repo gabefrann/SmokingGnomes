@@ -423,7 +423,7 @@ local function bottomSpace()
 		return 96
 	elseif mode == "mine" then
 		return 78
-	elseif mode == "awards" or mode == "zones" or mode == "hiring" or mode == "contest" then
+	elseif mode == "awards" or mode == "zones" or mode == "hiring" or mode == "contest" or mode == "huntform" then
 		return 28
 	elseif mode == "recall" then
 		return form:IsShown() and 98 or 28
@@ -432,7 +432,8 @@ local function bottomSpace()
 	elseif mode == "help" or mode == "welcome" then
 		return 28
 	end
-	return 56 -- Production Report and Payroll: progress strip and footer
+	-- Production Report and Payroll: progress strip and footer (and the company quota)
+	return (strip and strip.q and strip.q:IsShown()) and 86 or 56
 end
 
 -- Fit the window to what's on the page.
@@ -1090,11 +1091,84 @@ local function fillBoardRow(r, rank, row, isMe, above)
 	paintRowBg(r)
 end
 
+-- This week's band while a hunt is on: where, who leads, the gnomes so far and the time
+-- left, with JOIN (END for the leader). False if no hunt is on. (Contests are on the PvP tab.)
+function UI.EventBand()
+	local now = SG.now()
+	local hunt = ns.Hunt.Current()
+	if not hunt then
+		return false
+	end
+	band.pts:SetText("")
+	band.name:SetText("")
+	band.full = nil
+	local n, staff = ns.Hunt.Tally(hunt)
+	local leader = SG.shortName(hunt.by)
+	local first = leader:match("^(%S+)") or leader
+	local running = ns.Hunt.IsLive(hunt)
+	band.star:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_8")
+	local label, details
+	if running then
+		local left = SG.duration(hunt.stop - now)
+		label = "Hunt in " .. hunt.zone
+		details = { ("%s  ·  %d gnome%s so far  ·  %s left"):format(leader, n, n == 1 and "" or "s", left),
+			("%s  ·  %d gnome%s  ·  %s"):format(first, n, n == 1 and "" or "s", left), ("%s  ·  %s"):format(first, left), left }
+	else -- planned: when it starts
+		local wait = "starts in " .. SG.duration(hunt.start - now)
+		label = ("Hunt in %s at %s"):format(hunt.zone, ns.Contest.Clock(hunt.start))
+		details = { ("%s  ·  %s"):format(leader, wait), ("%s  ·  %s"):format(first, wait), wait }
+	end
+	local mine = hunt.by == SG.myName
+	band.btn:SetLabel(mine and "END" or "JOIN")
+	band.btn.role = mine and "red" or "accent"
+	band.btn:SetScript("OnClick", function()
+		if mine then
+			local _, text = ns.Hunt.End()
+			SG.print(text)
+		else
+			ns.Hunt.Join(hunt)
+		end
+		UI.Refresh()
+	end)
+	band.tipLines = { "Hunting party", ("Led by %s  ·  %s to %s"):format(leader, ns.Contest.Clock(hunt.start), ns.Contest.Clock(hunt.stop)),
+		running and (" %d gnome%s so far in %s, by %d staff."):format(n, n == 1 and "" or "s", hunt.zone, staff)
+			or (" Planned: gnomes harvested in %s count once it starts."):format(hunt.zone),
+		mine and (running and " END stops it early." or " END calls it off.") or " JOIN whispers the leader for an invite." }
+	band.btn:Paint()
+	band.btn:Show()
+	ink(band.label, "gold")
+	-- Two lines: the name (shrinking a little if it must), then as much detail as fits.
+	band.label:ClearAllPoints()
+	band.label:SetPoint("TOPLEFT", band.star, "TOPRIGHT", 6, 6)
+	local room = CW - 8 - 14 - 6 - math.ceil(band.btn:GetWidth()) - 4 - 8
+	fitText(band.label, label, room)
+	band.detail:SetText("")
+	for _, d in ipairs(details) do
+		band.detail:SetText(d)
+		if band.detail:GetStringWidth() <= room then
+			break
+		end
+		band.detail:SetText("")
+	end
+	band.event = "hunt"
+	return true
+end
+
 local function refreshBoard()
 	local cfg = BOARDS[mode]
 	setHead(cfg.title, nil, cfg.sub)
 	local report = mode == "week" or mode == "all"
 	if report then
+		-- This week's action, on a row under the description: officers (and the CEO) call a
+		-- hunt while none is on.
+		if mode == "week" and not SG.demo and SG.guildMaster and not ns.Hunt.Current()
+			and (SG.isCEO(SG.myName) or SG.IsOfficer(SG.myName) == true) then
+			local y = cursor - 10
+			periodSwitch.hunt:ClearAllPoints()
+			periodSwitch.hunt:SetPoint("TOPLEFT", paper, "TOPLEFT", PAD, -y)
+			periodSwitch.hunt:Show()
+			cursor = y + 20 + 12
+		end
 		periodSwitch.paint()
 		place(periodSwitch, 16)
 		cursor = cursor + 12
@@ -1120,7 +1194,10 @@ local function refreshBoard()
 	-- Employee of the Week on This week. All time: last month's Employee of the Month,
 	-- with the medal (the week's until a month has one).
 	local monthly = report and mode == "all" and band.medalist
-	if report and (champion or monthly) then
+	if mode == "week" and UI.EventBand() then
+		place(band, 34) -- a hunt that's on, in the band's place (two lines)
+		cursor = cursor + 12
+	elseif report and (champion or monthly) then
 		local full
 		band.tipLines = nil
 		if monthly then
@@ -1211,6 +1288,19 @@ local function refreshBoard()
 			end
 			footL:SetText("Resets in " .. SG.duration(SG.secondsUntilReset()))
 			footR:SetText(("Company this week: |cff%s%d|r gnome%s"):format(hex(T.ink), company, company == 1 and "" or "s"))
+			local q = ns.Quota.Current()
+			if q then
+				local count, who = ns.Quota.Progress()
+				local Q = strip.q
+				strip:ClearAllPoints()
+				strip:SetPoint("BOTTOMLEFT", PAD, 62)
+				Q.left:SetText(("Company quota  ·  |cff%s%d / %d gnomes|r"):format(hex(T.gold), count, q.target))
+				Q.right:SetText(count >= q.target and ("|cff%sMet|r"):format(hex(T.accent)) or ((q.target - count) .. " to go"))
+				Q.bar:SetValue(count / q.target, CW)
+				Q:Show()
+				footR:SetText(q.bonus > 0 and ("Bonus |cff%s%dg|r  ·  %d chipped in"):format(hex(T.gold), q.bonus, #who)
+					or (#who .. " chipped in"))
+			end
 		else
 			local company = 0
 			for _, p in pairs(SG.db.players) do
@@ -2110,7 +2200,8 @@ end
 local TAB_LIST = { { "Report", "week" }, { "PvP", "pvp" }, { "Spies", "recall" }, { "Lab Log", "mine" } }
 
 local function paintTab(b)
-	local on = b.active or b.key == mode or (b.key == "week" and (mode == "all" or mode == "hiring")) or (b.key == "mine" and mode == "awards")
+	local on = b.active or b.key == mode or (b.key == "week" and (mode == "all" or mode == "hiring" or mode == "huntform"))
+		or (b.key == "mine" and mode == "awards")
 		or (b.key == "pvp" and (mode == "zones" or mode == "contest"))
 	b.label:SetFont(FONT, on and 12 or 11, "")
 	b:SetSize(math.ceil(b.label:GetStringWidth()) + (on and 26 or 20), on and 26 or 22)
@@ -2477,12 +2568,17 @@ local function buildHead()
 	labSwitch = makeSwitch({ { "mine", "Harvests" }, { "awards", "Commendations" } }, function(k)
 		labView = k
 	end)
+	-- Players, Zones and the Contest (the one that's on; the CEO starts them there).
 	pvpSwitch = makeSwitch({ { "pvp", "Players" }, { "zones", "Zones" }, { "contest", "Contest" } }, function(k)
 		pvpView = k
 	end)
-	pvpSwitch.visible = function(k)
-		return k ~= "contest" or ns.Contest.Visible()
-	end
+	-- This week's action, on its own row under the page's description: officers (and the
+	-- CEO) call a hunt (refreshBoard places and shows it).
+	periodSwitch.hunt = pageButton(paper, "CALL A HUNT", "gold")
+	periodSwitch.hunt:SetScript("OnClick", function()
+		UI.ShowView("huntform", true) -- where, when, how long
+	end)
+	periodSwitch.hunt:Hide()
 
 	-- Employee of the Week band.
 	band = CreateFrame("Frame", nil, paper, "BackdropTemplate")
@@ -2502,6 +2598,23 @@ local function buildHead()
 	band.name:SetPoint("LEFT", band.label, "RIGHT", 6, 0)
 	band.pts = ptext(band, 10, "muted", "RIGHT", NUM)
 	band.pts:SetPoint("RIGHT", -10, 0)
+	-- A hunt or a contest that's on takes the band on This week: a detail and a button.
+	band.detail = ptext(band, 10, "muted", "LEFT", NUM) -- the second line, under the name
+	band.detail:SetPoint("TOPLEFT", band.label, "BOTTOMLEFT", 0, -2)
+	band.btn = pageButton(band, "JOIN", "accent")
+	band.btn:SetHeight(18)
+	band.btn:SetPoint("RIGHT", -4, 0)
+	band.btn:Hide()
+	function band.reset()
+		band.btn:Hide()
+		band.detail:SetText("")
+		band.label:SetFont(band.label.font, band.label.size, "")
+		band.label:SetWidth(0)
+		band.label:ClearAllPoints()
+		band.label:SetPoint("LEFT", band.star, "RIGHT", 6, 0)
+		ink(band.label, "muted")
+		band.event = nil
+	end
 	band:EnableMouse(true)
 	band:SetScript("OnEnter", function(self)
 		if self.tipLines then -- the Hiring page's goals
@@ -2638,6 +2751,40 @@ local function buildParts()
 	strip.bar:SetPoint("BOTTOMLEFT")
 	strip.bar:SetPoint("BOTTOMRIGHT")
 	-- No tooltip here: the full ladder only shows on the Lab Log's "Your career" box.
+
+	-- The company quota (ns.Quota): a gold strip under yours on This week, while the CEO
+	-- has one set. The progress strip moves up to make room.
+	do
+		local q = CreateFrame("Frame", nil, paper)
+		q:SetSize(CW, 24)
+		q:SetPoint("BOTTOMLEFT", PAD, 32)
+		local top = rule(q, "soft")
+		top:SetPoint("TOPLEFT")
+		top:SetPoint("TOPRIGHT")
+		q.left = ptext(q, 11, "muted")
+		q.left:SetPoint("TOPLEFT", 0, -7)
+		q.right = ptext(q, 10, "muted", "RIGHT", NARROW)
+		q.right:SetPoint("TOPRIGHT", 0, -8)
+		q.bar = makeBar(q, 3)
+		q.bar:SetPoint("BOTTOMLEFT")
+		q.bar:SetPoint("BOTTOMRIGHT")
+		themed(function()
+			tint(q.bar.fill, T.gold) -- after makeBar's own colouring, so the company's bar is gold
+		end)
+		q:EnableMouse(true)
+		q:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:AddLine("Company quota", 1, 1, 1)
+			for _, line in ipairs(ns.Quota.StatusLines()) do
+				GameTooltip:AddLine(line, MUTED[1], MUTED[2], MUTED[3], true)
+			end
+			GameTooltip:AddLine("Every gnome anyone harvests counts. Set by the CEO.", GOLD[1], GOLD[2], GOLD[3], true)
+			GameTooltip:Show()
+		end)
+		q:SetScript("OnLeave", GameTooltip_Hide)
+		q:Hide()
+		strip.q = q
+	end
 
 	-- Lab Log: your career.
 	careerBox = CreateFrame("Frame", nil, paper, "BackdropTemplate")
@@ -2859,6 +3006,11 @@ local function hidePage()
 		r:Hide()
 	end
 	heads.more:Hide()
+	band.reset()
+	periodSwitch.hunt:Hide()
+	strip.q:Hide() -- the company quota, and the progress strip back in its usual place
+	strip:ClearAllPoints()
+	strip:SetPoint("BOTTOMLEFT", PAD, 32)
 	footL:SetText("")
 	footR:SetText("")
 	pageTotal, pageVisible = 0, PAGE_ROWS
@@ -2901,10 +3053,6 @@ function UI.Refresh()
 	if mode == "payroll" and not pays then
 		mode = "week"
 	end
-	-- No contest to show any more (and not the CEO, who starts them): back to the PvP players.
-	if mode == "contest" and not ns.Contest.Visible() then
-		mode, pvpView = "pvp", "pvp"
-	end
 	coin.active = mode == "payroll"
 	coin:Paint()
 	gear.active = mode == "settings" or mode == "help"
@@ -2943,6 +3091,8 @@ function UI.Refresh()
 		UI.RefreshHiring()
 	elseif mode == "contest" then
 		UI.RefreshContest()
+	elseif mode == "huntform" then
+		UI.RefreshHuntForm()
 	elseif mode == "welcome" then
 		refreshWelcome()
 	else
@@ -3151,6 +3301,9 @@ function UI.HideContestForm()
 	if contestForm then
 		contestForm:Hide()
 	end
+	if UI.HideHuntForm then
+		UI.HideHuntForm()
+	end
 end
 
 -- A dropdown: a settings-style box with the value on the left and a small down arrow,
@@ -3190,6 +3343,8 @@ local function openMenu(owner, items, current, pick)
 		return
 	end
 	menu.owner = owner
+	menu:SetParent(owner:GetParent()) -- the contest form's or the hunt form's
+	menu:SetFrameStrata("DIALOG")
 	local pc, ic = T.paper, T.ink
 	menu:SetBackdropColor(pc[1], pc[2], pc[3], 0.98)
 	menu:SetBackdropBorderColor(ic[1], ic[2], ic[3], 0.35)
@@ -3421,6 +3576,111 @@ function UI.ContestAction()
 end
 
 -- /gnomes contest new: the form (the CEO; or a look at it in demo mode).
+-- The officers' hunt form (Report tab, CALL A HUNT): where (here, or one of the company's
+-- top hunting grounds), when (now or up to two hours ahead) and for how long.
+local hf = { choice = { zone = nil, start = 1, length = 1 } } -- the form, and its choices (zone nil: the list's first, here)
+
+function UI.HideHuntForm()
+	if hf.form then
+		hf.form:Hide()
+	end
+end
+
+function hf.zone(zones)
+	if hf.choice.zone then
+		return hf.choice.zone
+	end
+	return zones[1] and zones[1][1] or nil
+end
+
+function hf.build()
+	local H = ns.Hunt
+	local f = CreateFrame("Frame", nil, paper)
+	f:SetSize(CW, FORM_H)
+	local top = rule(f, "hard")
+	top:SetPoint("TOPLEFT")
+	top:SetPoint("TOPRIGHT")
+	local function row(text, y)
+		local l = ptext(f, 12, "muted")
+		l:SetPoint("LEFT", f, "TOPLEFT", 0, -(y + 14))
+		l:SetText(text)
+		local line = rule(f, "soft")
+		line:SetPoint("TOPLEFT", 0, -(y + 28))
+		line:SetPoint("TOPRIGHT", 0, -(y + 28))
+	end
+	row("Where", 0)
+	f.zone = dropdown(f, CW - 52)
+	f.zone:SetPoint("TOPLEFT", 52, -4)
+	f.zone:SetScript("OnClick", function(self)
+		local zones = H.Zones()
+		openMenu(self, zones, hf.zone(zones), function(v) hf.choice.zone = v end)
+	end)
+	row("When", 28)
+	f.start = dropdown(f, 98)
+	f.start:SetPoint("TOPLEFT", 52, -32)
+	f.start:SetScript("OnClick", function(self)
+		openMenu(self, listOf(H.STARTS), hf.choice.start, function(v) hf.choice.start = v end)
+	end)
+	f.length = dropdown(f, 84)
+	f.length:SetPoint("TOPRIGHT", 0, -32)
+	f.length:SetScript("OnClick", function(self)
+		openMenu(self, listOf(H.LENGTHS), hf.choice.length, function(v) hf.choice.length = v end)
+	end)
+	local forText = ptext(f, 11, "muted", "CENTER", NUM)
+	forText:SetPoint("LEFT", f.start, "RIGHT", 0, 0)
+	forText:SetPoint("RIGHT", f.length, "LEFT", 0, 0)
+	forText:SetText("for")
+	local note = ptext(f, 10, "muted", "LEFT", NUM)
+	note:SetPoint("TOPLEFT", 0, -64)
+	note:SetWidth(CW)
+	note:SetWordWrap(true)
+	note:SetText("Everyone with the addon gets the call: now, and again when it starts. It counts the company's gnomes in that zone while it runs.")
+	local go = pageButton(f, "CALL THE HUNT", "gold")
+	go:SetPoint("BOTTOMRIGHT", 0, 0)
+	go:SetScript("OnClick", function()
+		if SG.demo then
+			SG.print("Demo mode: nothing is called.")
+			return
+		end
+		local ok, text = H.Start({ zone = hf.zone(H.Zones()), startIn = H.STARTS[hf.choice.start][1], length = H.LENGTHS[hf.choice.length][1] })
+		if not ok then
+			SG.print(text)
+			return
+		end
+		hf.choice.zone = nil
+		hideMenu()
+		UI.ShowView("week", true)
+	end)
+	f:Hide()
+	hf.form = f
+end
+
+function UI.RefreshHuntForm()
+	local H, C = ns.Hunt, ns.Contest
+	if not hf.form then
+		hf.build()
+	end
+	local f = hf.form
+	local zones = H.Zones()
+	local zone = hf.zone(zones)
+	f.zone.label:SetText(zone and labelOf(zones, zone) or "Go to the open world")
+	f.start.label:SetText(H.STARTS[hf.choice.start][2])
+	f.length.label:SetText(H.LENGTHS[hf.choice.length][2])
+	for _, b in ipairs({ f.zone, f.start, f.length }) do
+		b:Paint()
+	end
+	local startIn, length = H.STARTS[hf.choice.start][1], H.LENGTHS[hf.choice.length][1]
+	local t0 = SG.now() + startIn
+	setHead("CALL A HUNT", nil, ("Hunt in %s  ·  %s to %s"):format(zone or "?", startIn == 0 and "now" or C.Clock(t0), C.Clock(t0 + length)))
+	actionBtn:SetLabel("CANCEL")
+	actionBtn.role = "gold"
+	actionBtn:Paint()
+	actionBtn:Show()
+	place(f, FORM_H)
+	footL:SetText("One hunt at a time")
+	footR:SetText("Top hunting grounds from Zones")
+end
+
 function UI.ContestForm()
 	if not (SG.isCEO(SG.myName) or SG.demo) then
 		SG.print(SG.guildMaster and "Only the guild master (CEO) starts contests."
@@ -3488,9 +3748,12 @@ function UI.RefreshContest()
 	formOpen = false
 	hideMenu()
 	local c = C.Current()
+	if c and not C.IsOpen(c) then
+		c = nil -- over: gone from the page (the winner's popup and the CEO's prize to-do stay)
+	end
 	local s = c and C.State(c)
 	if not c then
-		setHead("CONTEST", nil, "The CEO's hunts: he picks the targets, the time and the prize.")
+		setHead("CONTEST", nil, "The CEO's contests: he picks the targets, the time and the prize.")
 	else
 		local sub = C.Name(c) .. "  ·  " .. (c.fair == 1 and "fair fights" or "every kill")
 		if c.prize > 0 then
@@ -4131,6 +4394,10 @@ local function memoData()
 		d.contestPrize = ns.Contest.Unpaid() -- a contest won and its prize not paid yet
 	end
 	local weekEnd = SG.now() + SG.secondsUntilReset() - 7 * 86400
+	if d.role == "ceo" then
+		d.quota, d.quotaCount, d.quotaWho = ns.Quota.LastWeek() -- last week's quota and its bonus
+		d.hunts = ns.Hunt.Led(weekEnd - 7 * 86400, weekEnd)        -- the hunts officers led
+	end
 	-- The CEO: how the addon is spreading through the guild (not in demo mode).
 	if d.role == "ceo" and not SG.demo then
 		d.staff = ns.Sync.Staff(weekEnd - 7 * 86400, weekEnd)
@@ -4222,6 +4489,39 @@ local function payList(d)
 	if cp then
 		items[#items + 1] = { SG.shortName(cp.winner) .. "  (contest)", cp.prize * 10000, true }
 		cmds[#cmds + 1] = "/gnomes contest paid"
+	end
+	-- Last week's company quota: met and its bonus to share, or missed.
+	local q = d.quota
+	if q and q.target > 0 then
+		local who = d.quotaWho or {}
+		if d.quotaCount < q.target then
+			notes[#notes + 1] = ("Company quota missed: %d of %d gnomes."):format(d.quotaCount, q.target)
+		elseif q.bonus > 0 and #who > 0 then
+			if q.paid == 1 then
+				notes[#notes + 1] = ("Quota bonus: |cff%sPaid|r."):format(acc)
+			else
+				local each = ns.Quota.Share(q, #who)
+				items[#items + 1] = { ("Quota: %d staff, %s each"):format(#who, SG.money(each)), each * #who, true }
+				cmds[#cmds + 1] = "/gnomes quota paid"
+				notes[#notes + 1] = ("Quota met (%d of %d). Who chipped in: |cff%s/gnomes quota last|r."):format(d.quotaCount, q.target, acc)
+			end
+		else
+			notes[#notes + 1] = ("Company quota met: %d of %d gnomes."):format(d.quotaCount, q.target)
+		end
+	end
+	-- The hunts officers led last week.
+	if d.hunts then
+		if #d.hunts == 0 then
+			notes[#notes + 1] = "No hunts led last week. Officers call one with /gnomes hunt."
+		else
+			local parts = {}
+			for i, r in ipairs(d.hunts) do
+				if i <= 3 then
+					parts[#parts + 1] = ("%s %d (%d gnome%s)"):format(firstName(r.name), r.hunts, r.gnomes, r.gnomes == 1 and "" or "s")
+				end
+			end
+			notes[#notes + 1] = "Hunts led: " .. table.concat(parts, ", ") .. (#d.hunts > 3 and (" and %d more."):format(#d.hunts - 3) or ".")
+		end
 	end
 	local spies, extra = d.spies or {}, 0
 	for _, u in ipairs(spies) do
@@ -4525,12 +4825,15 @@ local function buildSurvey()
 	survey.hint = ptext(survey, 10, "muted", "LEFT", NUM)
 	survey.hint:SetPoint("TOPLEFT", 16, -86)
 
-	-- The ballot: one box per option, the picked one in gold.
+	-- The ballot: one box per option still on it, each ticked one in gold (as many as you
+	-- like). Retired options (built since) are left out here and in the results.
 	survey.opts = {}
-	for i, o in ipairs(ns.Survey.CURRENT.options) do
+	survey.picks = {}
+	for slot, entry in ipairs(ns.Survey.Options()) do
+		local i, o = entry[1], entry[2]
 		local b = CreateFrame("Button", nil, survey, "BackdropTemplate")
 		b:SetSize(inner, 38)
-		b:SetPoint("TOPLEFT", 16, -104 - (i - 1) * 42)
+		b:SetPoint("TOPLEFT", 16, -104 - (slot - 1) * 42)
 		b:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
 		b.name = ptext(b, 12, "ink")
 		b.name:SetPoint("TOPLEFT", 10, -6)
@@ -4538,8 +4841,23 @@ local function buildSurvey()
 		b.desc = ptext(b, 10, "muted", "LEFT", NUM)
 		b.desc:SetPoint("TOPLEFT", 10, -22)
 		b.desc:SetText(o[2])
+		-- The tick box on the right: an outline, filled gold when ticked.
+		b.box = CreateFrame("Frame", nil, b, "BackdropTemplate")
+		b.box:SetSize(12, 12)
+		b.box:SetPoint("RIGHT", -10, 0)
+		b.box:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
+		b.tick = solid(b.box, "ARTWORK")
+		b.tick:SetPoint("TOPLEFT", 3, -3)
+		b.tick:SetPoint("BOTTOMRIGHT", -3, 3)
 		function b:Paint()
-			local on = survey.pick == i
+			local on = survey.picks[i] == true
+			if on then
+				self.box:SetBackdropBorderColor(T.gold[1], T.gold[2], T.gold[3], 0.9)
+			else
+				self.box:SetBackdropBorderColor(T.ink[1], T.ink[2], T.ink[3], self.hover and 0.6 or 0.35)
+			end
+			tint(self.tick, T.gold)
+			self.tick:SetShown(on)
 			local face = on and T.gold or (self.hover and T.hover or nil)
 			if face then
 				self:SetBackdropColor(face[1], face[2], face[3], on and 0.10 or face[4])
@@ -4554,7 +4872,7 @@ local function buildSurvey()
 			ink(self.name, on and "gold" or "ink")
 		end
 		b:SetScript("OnClick", function()
-			survey.pick = i
+			survey.picks[i] = not survey.picks[i] or nil
 			survey.err = nil
 			UI.RefreshSurvey()
 		end)
@@ -4566,21 +4884,21 @@ local function buildSurvey()
 			self.hover = false
 			self:Paint()
 		end)
-		survey.opts[i] = b
+		survey.opts[slot] = b
 	end
 
-	-- The results: name, votes and a bar per option.
+	-- The results: name, votes and a bar per option still on the ballot.
 	survey.res = {}
-	for i = 1, #ns.Survey.CURRENT.options do
-		local r = {}
+	for slot, entry in ipairs(ns.Survey.Options()) do
+		local r = { index = entry[1] }
 		r.name = ptext(survey, 11, "ink")
-		r.name:SetPoint("TOPLEFT", 16, -104 - (i - 1) * 30)
+		r.name:SetPoint("TOPLEFT", 16, -104 - (slot - 1) * 30)
 		r.n = ptext(survey, 11, "ink", "RIGHT", NUM)
-		r.n:SetPoint("TOPRIGHT", -16, -104 - (i - 1) * 30)
+		r.n:SetPoint("TOPRIGHT", -16, -104 - (slot - 1) * 30)
 		r.bar = makeBar(survey, 4)
 		r.bar:SetWidth(inner)
-		r.bar:SetPoint("TOPLEFT", 16, -120 - (i - 1) * 30)
-		survey.res[i] = r
+		r.bar:SetPoint("TOPLEFT", 16, -120 - (slot - 1) * 30)
+		survey.res[slot] = r
 	end
 
 	survey.note = ptext(survey, 10, "muted", "LEFT", NUM)
@@ -4589,15 +4907,11 @@ local function buildSurvey()
 	survey.ok:SetPoint("BOTTOMRIGHT", -14, 12)
 	survey.ok:SetScript("OnClick", function()
 		if survey.view == "ballot" then
-			if not survey.pick then
-				survey.err = "Pick one of the options first."
+			local ok, text = ns.Survey.Vote(survey.picks)
+			if ok then
+				survey.view = "results"
 			else
-				local ok, text = ns.Survey.Vote(survey.pick)
-				if ok then
-					survey.view = "results"
-				else
-					survey.err = text
-				end
+				survey.err = text
 			end
 			UI.RefreshSurvey()
 		else
@@ -4608,7 +4922,7 @@ local function buildSurvey()
 	survey.change:SetPoint("RIGHT", survey.ok, "LEFT", -6, 0)
 	survey.change:SetScript("OnClick", function()
 		survey.view = "ballot"
-		survey.pick = ns.Survey.MyChoice()
+		survey.picks = ns.Survey.MyPicks() or {}
 		UI.RefreshSurvey()
 	end)
 	survey:SetScript("OnHide", function()
@@ -4622,7 +4936,7 @@ end
 local function paintSurvey()
 	local S = ns.Survey
 	local state = S.State()
-	local mine = S.MyChoice()
+	local mine = S.MyPicks()
 	if state ~= "open" then
 		survey.view = "results"
 	end
@@ -4642,43 +4956,46 @@ local function paintSurvey()
 	for i = 1, #counts do
 		top = math.max(top, counts[i])
 	end
-	for i, r in ipairs(survey.res) do
+	for _, r in ipairs(survey.res) do
+		local i = r.index
 		local name = S.CURRENT.options[i][1]
-		r.name:SetText(i == mine and (name .. "  (your vote)") or name)
-		ink(r.name, i == mine and "gold" or "ink")
+		local ticked = mine ~= nil and mine[i] == true
+		r.name:SetText(ticked and (name .. "  (your vote)") or name)
+		ink(r.name, ticked and "gold" or "ink")
 		r.n:SetText(counts[i])
 		r.bar:SetValue(counts[i] / top, 268)
 		r.name:SetShown(not ballot)
 		r.n:SetShown(not ballot)
 		r.bar:SetShown(not ballot)
 	end
-	local n = #S.CURRENT.options
+	local n = #survey.opts
 	local bottom
 	if ballot then
-		survey.hint:SetText("One vote per account. You can change it until " .. S.LastDay() .. ".")
+		survey.hint:SetText("Tick as many as you like. You can change it until " .. S.LastDay() .. ".")
 		survey.ok:SetLabel("CAST VOTE")
 		survey.change:Hide()
 		bottom = 104 + n * 42
 		if survey.err then
 			survey.note:SetText("|cff" .. hex(T.red) .. survey.err .. "|r")
 		else
-			survey.note:SetText(mine and "Pick again, then cast it." or "Pick one, then cast your vote.")
+			survey.note:SetText(mine and "Change your ticks, then cast it." or "Tick one or more, then cast your vote.")
 		end
 	else
 		survey.ok:SetLabel("FILED")
 		survey.change:SetShown(state == "open")
 		bottom = 104 + n * 30
+		local ballots = ("%d ballot%s"):format(total, total == 1 and "" or "s")
 		if state == "open" then
 			survey.hint:SetText(mine and "Thanks. The board counts every vote." or "You haven't voted yet.")
-			survey.note:SetText(("%d vote%s so far."):format(total, total == 1 and "" or "s"))
+			survey.note:SetText(ballots .. " filed so far.")
 		else
 			survey.hint:SetText("The survey has closed. R&D thanks the staff.")
 			if total == 0 then
 				survey.note:SetText("No votes were cast.")
 			elseif lead then
-				survey.note:SetText(("Most votes: %s (%d of %d)."):format(S.CURRENT.options[lead][1], counts[lead], total))
+				survey.note:SetText(("Most votes: %s (on %d of %s)."):format(S.CURRENT.options[lead][1], counts[lead], ballots))
 			else
-				survey.note:SetText(("A tie at the top, %d vote%s in all."):format(total, total == 1 and "" or "s"))
+				survey.note:SetText(("A tie at the top, %s in all."):format(ballots))
 			end
 		end
 	end
@@ -4696,8 +5013,8 @@ function UI.ShowSurvey()
 		buildSurvey()
 	end
 	survey.err = nil
-	survey.pick = S.MyChoice()
-	survey.view = (S.State() == "open" and not survey.pick) and "ballot" or "results"
+	survey.picks = S.MyPicks() or {}
+	survey.view = (S.State() == "open" and not S.MyChoice()) and "ballot" or "results"
 	paintSurvey()
 	survey:Show()
 	ns.UI.RefreshSoon()
@@ -4720,15 +5037,17 @@ function UI.CheckSurvey()
 	end
 	local s = SG.db.settings
 	s.surveySeen = s.surveySeen or {}
-	if s.surveySeen[S.CURRENT.id] then
+	local key = S.CURRENT.seen or S.CURRENT.id -- a new mark asks again (an option was retired)
+	if s.surveySeen[key] then
 		return
 	end
-	local memo = _G.SmokingGnomesMemo
-	if InCombatLockdown() or (memo and memo:IsShown()) then
-		C_Timer.After(15, UI.CheckSurvey)
+	local memo, news, toast = _G.SmokingGnomesMemo, _G.SmokingGnomesNews, _G.SmokingGnomesNewsToast
+	if InCombatLockdown() or (memo and memo:IsShown()) or (news and news:IsShown()) or (toast and toast:IsShown())
+		or ns.News.waiting then
+		C_Timer.After(15, UI.CheckSurvey) -- the bulletin first: it explains the survey
 		return
 	end
-	s.surveySeen[S.CURRENT.id] = true
+	s.surveySeen[key] = true
 	UI.ShowSurvey()
 end
 
@@ -4745,6 +5064,401 @@ function UI.PaintSurveyTab(b)
 	paintTab(b)
 	b:SetSize(30, b.active and 26 or 22)
 	b.dot:SetShown(state == "open" and not S.MyChoice())
+end
+
+end
+
+do
+---------------------------------------------------------------------------
+-- Company bulletin (ns.News in Core.lua): once after an update, a small toast at the top
+-- of the screen ("NEW FROM R&D") that fades by itself; clicking it opens the card with
+-- what changed and what to do, the CEO's (or the officers') own to-dos first.
+-- /gnomes news opens the card again.
+---------------------------------------------------------------------------
+
+local news, toast
+local NEWS_W = 320
+local NEWS_LINES, NEWS_TODOS = 8, 6 -- the most shown; the newest version's come first
+local TODO_CAPS = { ceo = "CEO TO-DO", officer = "OFFICERS' TO-DO" }
+local TOAST_SECS = 15 -- on screen this long (longer while the mouse is over it), then fades
+
+local function buildNews()
+	local inner = NEWS_W - 32
+	news = CreateFrame("Frame", "SmokingGnomesNews", UIParent, "BackdropTemplate")
+	news:SetSize(NEWS_W, 300)
+	news:SetFrameStrata("DIALOG")
+	news:SetPoint("CENTER", 0, 140)
+	news:SetClampedToScreen(true)
+	news:SetMovable(true)
+	news:EnableMouse(true)
+	news:RegisterForDrag("LeftButton")
+	news:SetScript("OnDragStart", news.StartMoving)
+	news:SetScript("OnDragStop", news.StopMovingOrSizing)
+	news:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 2 })
+	news:SetBackdropBorderColor(WOOD_EDGE[1], WOOD_EDGE[2], WOOD_EDGE[3], 1)
+	themed(function()
+		news:SetBackdropColor(T.paper[1], T.paper[2], T.paper[3], 0.98)
+	end)
+	local trim = CreateFrame("Frame", nil, news, "BackdropTemplate")
+	trim:SetPoint("TOPLEFT", 3, -3)
+	trim:SetPoint("BOTTOMRIGHT", -3, 3)
+	trim:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
+	trim:SetBackdropBorderColor(TRIM[1], TRIM[2], TRIM[3], 0.55)
+	tinsert(UISpecialFrames, "SmokingGnomesNews") -- Escape closes it
+
+	local crest = makeCrest(news, 34)
+	crest:SetPoint("TOPLEFT", 14, -12)
+	local title = ptext(news, 16, "accent")
+	title:SetPoint("TOPLEFT", 58, -14)
+	title:SetText("COMPANY BULLETIN")
+	news.sub = ptext(news, 10, "muted", "LEFT", NUM)
+	news.sub:SetPoint("TOPLEFT", 58, -34)
+	local line = rule(news, "hard")
+	line:SetPoint("TOPLEFT", 16, -56)
+	line:SetPoint("TOPRIGHT", -16, -56)
+
+	news.newCap = ptext(news, 9, "muted", "LEFT", NUM)
+	news.newCap:SetText("WHAT'S NEW")
+	news.todoCap = ptext(news, 9, "muted", "LEFT", NUM)
+	-- The changes: a small green square, then the text, wrapped.
+	news.lines = {}
+	for i = 1, NEWS_LINES do
+		local mark = solid(news, "ARTWORK")
+		mark:SetSize(5, 5)
+		themed(function()
+			tint(mark, T.accent, 1)
+		end)
+		local t = ptext(news, 11, "ink")
+		t:SetWordWrap(true)
+		t:SetWidth(inner - 12)
+		news.lines[i] = { mark = mark, text = t }
+	end
+	-- The to-dos, numbered in gold.
+	news.todos = {}
+	for i = 1, NEWS_TODOS do
+		local n = ptext(news, 11, "gold", "LEFT", NUM)
+		n:SetText(i)
+		local t = ptext(news, 11, "ink")
+		t:SetWordWrap(true)
+		t:SetWidth(inner - 14)
+		news.todos[i] = { n = n, text = t }
+	end
+
+	news.note = ptext(news, 10, "muted", "LEFT", NUM)
+	news.note:SetPoint("BOTTOMLEFT", 16, 16)
+	news.note:SetText("/gnomes news shows this again.")
+	news.ok = pageButton(news, "NOTED", "accent")
+	news.ok:SetPoint("BOTTOMRIGHT", -14, 12)
+	news.ok:SetScript("OnClick", function()
+		news:Hide()
+	end)
+	for _, fn in ipairs(themers) do -- paint the new parts in the current theme
+		fn()
+	end
+end
+
+-- Shows a bulletin from ns.News.Build; the role names the to-do list.
+function UI.ShowNews(b, role)
+	if not b then
+		SG.print("Nothing new from R&D in this version.")
+		return
+	end
+	if not news then
+		buildNews()
+	end
+	if toast then
+		toast:Hide() -- the card is what it pointed to
+	end
+	local v = b.from ~= b.version and ("Versions %s to %s"):format(b.from, b.version) or ("Version " .. b.version)
+	news.sub:SetText(v .. "  ·  from R&D")
+	local y = -68
+	local function place(fs, x)
+		fs:ClearAllPoints()
+		fs:SetPoint("TOPLEFT", x, y)
+		fs:Show()
+	end
+	news.newCap:Hide()
+	if #b.new > 0 then
+		place(news.newCap, 16)
+		y = y - 14
+	end
+	for i, row in ipairs(news.lines) do
+		local s = b.new[i]
+		row.mark:SetShown(s ~= nil)
+		row.text:SetShown(s ~= nil)
+		if s then
+			row.text:SetText(s)
+			place(row.text, 28)
+			row.mark:ClearAllPoints()
+			row.mark:SetPoint("TOPLEFT", 17, y - 4)
+			y = y - math.ceil(row.text:GetStringHeight()) - 5
+		end
+	end
+	news.todoCap:Hide()
+	if #b.todo > 0 then
+		y = y - 8
+		news.todoCap:SetText(b.mine > 0 and TODO_CAPS[role] or "YOUR PART")
+		place(news.todoCap, 16)
+		y = y - 14
+	end
+	for i, row in ipairs(news.todos) do
+		local s = b.todo[i]
+		row.n:SetShown(s ~= nil)
+		row.text:SetShown(s ~= nil)
+		if s then
+			row.text:SetText(s)
+			place(row.n, 16)
+			place(row.text, 30)
+			y = y - math.ceil(row.text:GetStringHeight()) - 5
+		end
+	end
+	news:SetHeight(44 - y)
+	news:Show()
+end
+
+local function plural(n, word)
+	return ("%d %s%s"):format(n, word, n == 1 and "" or "s")
+end
+
+-- "3 changes, 2 jobs for the CEO." / "3 changes, 1 thing to do." / "3 changes."
+local function toastLine(b, role)
+	local s = plural(#b.new, "change")
+	if b.mine > 0 then
+		s = s .. ", " .. plural(b.mine, "job") .. (role == "ceo" and " for the CEO" or " for officers")
+	elseif #b.todo > 0 then
+		s = s .. ", " .. plural(#b.todo, "thing") .. " to do"
+	end
+	return s .. "."
+end
+
+local function buildToast()
+	toast = CreateFrame("Button", "SmokingGnomesNewsToast", UIParent, "BackdropTemplate")
+	toast:SetSize(260, 46)
+	toast:SetFrameStrata("DIALOG")
+	toast:SetPoint("TOP", 0, -70)
+	toast:SetClampedToScreen(true)
+	toast:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 2 })
+	toast:SetBackdropBorderColor(WOOD_EDGE[1], WOOD_EDGE[2], WOOD_EDGE[3], 1)
+	themed(function()
+		toast:SetBackdropColor(T.paper[1], T.paper[2], T.paper[3], 0.98)
+	end)
+	local trim = CreateFrame("Frame", nil, toast, "BackdropTemplate")
+	trim:SetPoint("TOPLEFT", 3, -3)
+	trim:SetPoint("BOTTOMRIGHT", -3, 3)
+	trim:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
+	trim:SetBackdropBorderColor(TRIM[1], TRIM[2], TRIM[3], 0.55)
+	local crest = makeCrest(toast, 28)
+	crest:SetPoint("TOPLEFT", 10, -9)
+	toast.title = ptext(toast, 12, "accent")
+	toast.title:SetPoint("TOPLEFT", 46, -9)
+	toast.line = ptext(toast, 10, "ink")
+	toast.line:SetPoint("TOPLEFT", 46, -26)
+	-- The button on the right (READ, JOIN, OPEN, START): does what clicking the toast does.
+	toast.btn = pageButton(toast, "READ", "accent")
+	toast.btn:SetPoint("RIGHT", -12, 0)
+	toast.btn:SetScript("OnClick", function()
+		toast:GetScript("OnClick")(toast, "LeftButton")
+	end)
+	toast.btn:Hide()
+	toast:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	toast:SetScript("OnClick", function(self, button)
+		local onClick = self.onClick
+		self:Hide()
+		if button ~= "RightButton" and onClick then -- right-click just puts it away
+			onClick()
+		end
+	end)
+	-- Fades in, and out at the end; the mouse over it keeps it up.
+	toast:SetScript("OnUpdate", function(self, elapsed)
+		if self.fadeIn then
+			self.fadeIn = self.fadeIn + elapsed
+			self:SetAlpha(math.min(1, self.fadeIn / 0.25))
+			if self.fadeIn >= 0.25 then
+				self.fadeIn = nil
+			end
+		elseif self.fadeOut then
+			self.fadeOut = self.fadeOut + elapsed
+			self:SetAlpha(math.max(0, 1 - self.fadeOut))
+		end
+	end)
+	toast:SetScript("OnEnter", function(self)
+		self.fadeOut = nil
+		self:SetAlpha(1)
+	end)
+	toast:SetScript("OnHide", function(self)
+		self.fadeIn, self.fadeOut, self.onClick = nil, nil, nil
+		self:SetAlpha(1)
+		local nextOne = self.queue and table.remove(self.queue, 1)
+		if nextOne then -- the next one waits its turn
+			C_Timer.After(1, function()
+				UI.ShowBanner(unpack(nextOne))
+			end)
+		end
+	end)
+	for _, fn in ipairs(themers) do -- paint the new parts in the current theme
+		fn()
+	end
+	toast:Hide() -- new frames start shown: hidden until there's something to say
+end
+
+-- A toast: the slim strip at the top of the screen (update notes, hunts, the quota, the
+-- CEO's reminder). One at a time; another waits until this one is gone. role: the title's
+-- colour ("accent" or "gold"). onClick runs on a left-click, or on the button (label).
+function UI.ShowBanner(title, line, onClick, role, label)
+	if not toast then
+		buildToast()
+	end
+	if toast:IsShown() then
+		toast.queue = toast.queue or {}
+		toast.queue[#toast.queue + 1] = { title, line, onClick, role, label }
+		return
+	end
+	toast.onClick = onClick
+	toast.title:SetText(title)
+	ink(toast.title, role or "accent")
+	toast.line:SetText(line)
+	local w = math.max(toast.title:GetStringWidth(), toast.line:GetStringWidth())
+	local btnW = 0
+	if onClick and label then
+		toast.btn:SetLabel(label)
+		toast.btn.role = role == "gold" and "gold" or "accent"
+		toast.btn:Paint()
+		toast.btn:Show()
+		btnW = math.ceil(toast.btn:GetWidth()) + 12
+	else
+		toast.btn:Hide()
+	end
+	toast:SetWidth(math.max(220, math.ceil(w) + 46 + 16 + btnW))
+	toast.gen = (toast.gen or 0) + 1
+	local gen = toast.gen
+	toast.fadeIn, toast.fadeOut = 0, nil
+	toast:SetAlpha(0)
+	toast:Show()
+	local function done()
+		if toast.gen ~= gen or not toast:IsShown() then
+			return
+		end
+		if toast:IsMouseOver() then
+			C_Timer.After(3, done)
+			return
+		end
+		toast.fadeOut = 0
+		C_Timer.After(1, function()
+			if toast.gen == gen and toast.fadeOut then
+				toast:Hide()
+			elseif toast.gen == gen and toast:IsShown() then
+				C_Timer.After(3, done) -- the mouse came back while it faded
+			end
+		end)
+	end
+	C_Timer.After(TOAST_SECS, done)
+end
+
+-- The toast for a bulletin from ns.News.Build; clicking it opens the card.
+function UI.ShowNewsToast(b, role)
+	UI.ShowBanner("NEW FROM R&D  ·  " .. b.version, toastLine(b, role), function()
+		UI.ShowNews(b, role)
+	end, nil, "READ")
+end
+
+
+-- Once after an update, shortly after logging in, the toast: after the weekly memo, before
+-- the staff survey. Never in demo mode or in combat. A fresh install starts from the
+-- welcome page instead, and a copy run from the source folder ("dev") only shows the card
+-- on /gnomes news.
+function UI.CheckNews(tries)
+	local N = ns.News
+	if SG.demo or not SG.db or SG.RELEASE == "dev" then
+		return
+	end
+	if SG.fresh then
+		N.MarkAll()
+		return
+	end
+	tries = tries or 0
+	local role = N.Role()
+	if not role and tries < 8 then -- the guild roster isn't in yet: CEO, officer or staff?
+		N.waiting = true
+		C_Timer.After(15, function()
+			UI.CheckNews(tries + 1)
+		end)
+		return
+	end
+	role = role or "staff"
+	local b = N.Pending(role)
+	if not b then
+		N.waiting = nil
+		return
+	end
+	local memo, survey = _G.SmokingGnomesMemo, _G.SmokingGnomesSurvey
+	if InCombatLockdown() or (memo and memo:IsShown()) or (survey and survey:IsShown()) then
+		N.waiting = true
+		C_Timer.After(15, function()
+			UI.CheckNews(tries)
+		end)
+		return
+	end
+	N.waiting = nil
+	N.MarkSeen(role, b.version)
+	UI.ShowNewsToast(b, role)
+end
+
+-- The CEO's reminder: once a day, shortly after logging in, while there's no contest this
+-- week or no company quota has ever been set. A toast like the others; clicking it opens
+-- the contest form. Waits for combat and the other popups.
+function UI.CheckCEO(tries)
+	if SG.demo or not SG.db or not SG.guildMaster or not SG.isCEO(SG.myName) then
+		return
+	end
+	local s = SG.db.settings
+	local today = math.floor(SG.now() / 86400)
+	if s.ceoNudge == today then
+		return
+	end
+	local weekStart = SG.now() + SG.secondsUntilReset() - 7 * 86400
+	local contest = false
+	for _, c in pairs(SG.db.contests or {}) do
+		if SG.isCEO(c.by) and c.stop > c.start and c.stop > weekStart then
+			contest = true -- one ran (or runs, or is coming up) this week
+		end
+	end
+	local quotaEver = false
+	for _, q in pairs(SG.db.quotas or {}) do
+		if SG.isCEO(q.by) then
+			quotaEver = true -- set once, it repeats (or he turned it off): nothing to remind
+		end
+	end
+	if contest and quotaEver then
+		return
+	end
+	tries = tries or 0
+	local memo, survey, card = _G.SmokingGnomesMemo, _G.SmokingGnomesSurvey, news
+	if InCombatLockdown() or (memo and memo:IsShown()) or (survey and survey:IsShown()) or (card and card:IsShown())
+		or ns.News.waiting then
+		if tries < 20 then
+			C_Timer.After(15, function()
+				UI.CheckCEO(tries + 1)
+			end)
+		end
+		return
+	end
+	s.ceoNudge = today
+	local line
+	if not contest and not quotaEver then
+		line = "No contest this week, no quota set."
+	elseif not contest then
+		line = "No contest this week yet."
+	else
+		line = "No company quota set."
+	end
+	UI.ShowBanner("CEO TO-DO", line, function()
+		if not contest then
+			UI.ShowView("contest", true)
+			UI.ContestForm()
+		else
+			SG.print("/gnomes quota 50 50 sets a weekly company quota: 50 gnomes, a 50g bonus shared by everyone who chips in.")
+		end
+	end, "gold", contest and "HOW" or "START")
 end
 
 end
@@ -5140,7 +5854,13 @@ end
 
 function UI.Init()
 	C_Timer.After(25, UI.CheckMemo) -- after the first sync
+	C_Timer.After(40, function() -- after an update: what changed, what to do
+		UI.CheckNews()
+	end)
 	C_Timer.After(50, UI.CheckSurvey) -- the staff survey, once the guild's votes are in (not on top of the memo)
+	C_Timer.After(70, function() -- the CEO's daily reminder: a contest this week, a quota
+		UI.CheckCEO()
+	end)
 	C_Timer.After(120, UI.CheckMemo) -- once more, for last week's numbers that came in late
 	local s = SG.db.settings
 	-- A bit bigger by default: 105% (once; a bigger size someone chose stays). 115% from
