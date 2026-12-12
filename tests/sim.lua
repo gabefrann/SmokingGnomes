@@ -172,7 +172,12 @@ local function widgetMethods(client)
 	M.GetUnboundedStringWidth = M.GetStringWidth
 	function M:GetStringHeight() return 12 end
 	function M:GetNumLines() return 1 end
-	function M:IsTruncated() return false end
+	-- One line of text (word wrap off) wider than the width it was given: the game cuts it
+	-- with "...". Wrapped text never counts as cut.
+	function M:SetWordWrap(v) self._wrap = v end
+	function M:IsTruncated()
+		return self._wrap == false and (self._w or 0) > 0 and self:GetStringWidth() > self._w + 0.01
+	end
 	function M:SetAttribute(k, v) self._attr[k] = v end
 	function M:GetAttribute(k) return self._attr[k] end
 	function M:CreateTexture(name) return newWidget(client, "Texture", name, self) end

@@ -135,6 +135,27 @@ try("demo on", off.ns.UI.Demo, true)
 Sim.advance(1)
 check("demo mode on", off.ns.SG.demo == true)
 everyView(off, "demo")
+-- One size for every name: too long for the row, it's the first name and the surname's
+-- initial ("Zul'mara S."), never a smaller font or a cut.
+local function nameShown(c, s)
+	for _, w in ipairs(c.widgets) do
+		if w._text == s and w:IsVisible() then
+			return w
+		end
+	end
+end
+local function fullSize(w)
+	return w and w._font and w.size and w._font[2] == w.size
+end
+try("demo this week", off.ns.UI.ShowView, "week", true)
+Sim.advance(1)
+local zm = nameShown(off, "Zul'mara S.")
+check("long name with the star: first name and initial, full size", fullSize(zm), zm and zm._font[2])
+-- (The sim's text widths are rough: Moonhoof Thunderhide just fits here, not in game.)
+check("Moonhoof's row at full size", fullSize(nameShown(off, "Moonhoof T.") or nameShown(off, "Moonhoof Thunderhide")))
+check("a name that fits stays whole", fullSize(nameShown(off, "Grimtusk Bloodfang")))
+check("no shrunk Zul'mara anywhere (band included)", not nameShown(off, "Zul'mara Shadowvein"))
+check("the band falls back to her first name, full size", fullSize(nameShown(off, "Zul'mara")))
 try("demo all time", off.ns.UI.ShowView, "all", true)
 Sim.advance(1)
 local demoMedals = 0
@@ -147,6 +168,80 @@ check("demo: Employee of the Month band and medal", demoMedals >= 2 and off:show
 try("demo hiring", off.ns.UI.ShowView, "hiring", true)
 Sim.advance(1)
 check("demo: recruits in training", off:shows("in training"))
+-- The goal in the band is sized for itself: it once kept the width of the name the
+-- This week band had fitted ("Zul'mara") and showed "First to...".
+local function goalLabel(c)
+	for _, w in ipairs(c.widgets) do
+		if w._text and w._text:find("^First to 10") and w:IsVisible() then
+			return w
+		end
+	end
+end
+local goalFs = goalLabel(off)
+check("demo: Hiring band shows the whole next goal", goalFs and not goalFs:IsTruncated(), goalFs and goalFs._text)
+
+-- Window width (Settings): the window, the page and parts sized once all follow it.
+local wset = off.ns.SG.db.settings
+local frameW = off.env.SmokingGnomesFrame:GetWidth()
+check("window starts at the standard width", frameW == 308, frameW)
+local function widest(c)
+	local best = 0
+	for _, w in ipairs(c.widgets) do
+		if w:IsVisible() and (w._w or 0) > best and w ~= c.env.SmokingGnomesFrame and w._kind ~= "FontString" then
+			best = w._w
+		end
+	end
+	return best
+end
+-- Both forms are built once, at the standard width, before it changes.
+try("contest form at the standard width", off.ns.UI.ContestForm)
+try("hunt form at the standard width", off.ns.UI.ShowView, "huntform", true)
+Sim.advance(1)
+check("the hunt form is built (and shows)", off:shows("CALL THE HUNT"))
+wset.width = 1.3
+try("wider window", off.ns.UI.ApplyLook)
+try("wider window refresh", off.ns.UI.ShowView, "hiring", true)
+Sim.advance(1)
+frameW = off.env.SmokingGnomesFrame:GetWidth()
+check("Window width 130% makes the window 400 wide", frameW == 400, frameW)
+check("the page follows the wider window", widest(off) > 300, widest(off))
+goalFs = goalLabel(off)
+check("wider window: the goal still fits", goalFs and not goalFs:IsTruncated(), goalFs and goalFs._text)
+try("wider window, this week", off.ns.UI.ShowView, "week", true)
+Sim.advance(1)
+check("wider window: Zul'mara's whole name fits, full size", fullSize(nameShown(off, "Zul'mara Shadowvein")))
+check("wider window: Moonhoof's too", fullSize(nameShown(off, "Moonhoof Thunderhide")))
+-- Nothing on any page is left at the old content width (260) or derived from it.
+local OLD = { [260] = true, [236] = true, [104] = true, [134] = true, [208] = true, [182] = true }
+for _, v in ipairs(VIEWS) do
+	try("wide " .. v, off.ns.UI.ShowView, v, true)
+	Sim.advance(1)
+	local stuck = {}
+	for _, w in ipairs(off.widgets) do
+		if w:IsVisible() and OLD[w._w or 0] then
+			stuck[#stuck + 1] = (w._kind or "?") .. " " .. tostring(w._w) .. " " .. tostring(w._text or "")
+		end
+	end
+	check("wide window, " .. v .. ": nothing left at the old width", #stuck == 0, table.concat(stuck, "; "))
+end
+for _, open in ipairs({ { "contest", off.ns.UI.ContestForm }, { "hunt", off.ns.UI.ShowView, "huntform", true } }) do
+	try("wide " .. open[1] .. " form", open[2], open[3], open[4])
+	Sim.advance(1)
+	local stuckForms = {}
+	for _, w in ipairs(off.widgets) do
+		if w:IsVisible() and OLD[w._w or 0] then
+			stuckForms[#stuckForms + 1] = (w._kind or "?") .. " " .. tostring(w._w)
+		end
+	end
+	check("wide window: the " .. open[1] .. " form follows too", #stuckForms == 0, table.concat(stuckForms, "; "))
+end
+try("wider window, every view", everyView, off, "wide")
+wset.width = 9
+try("too wide", off.ns.UI.ApplyLook)
+check("Window width stops at 150%", off.env.SmokingGnomesFrame:GetWidth() == 462, off.env.SmokingGnomesFrame:GetWidth())
+wset.width = nil
+try("standard width again", off.ns.UI.ApplyLook)
+check("back to the standard width", off.env.SmokingGnomesFrame:GetWidth() == 308, off.env.SmokingGnomesFrame:GetWidth())
 try("demo contest form", off.ns.UI.ContestForm)
 Sim.advance(1)
 check("demo: the contest form shows", off:shows("NEW CONTEST"))
@@ -1073,8 +1168,9 @@ do
 	for _, c in ipairs(ALL) do
 		open(c)
 	end
+	-- The CEO's to-do list shows when the release has one (a small release may not).
 	check("real bulletin for the CEO", card(ceo) and ceo:shows("Version " .. REAL[1].version:gsub("%.", "%%."))
-		and ceo:shows("CEO TO%-DO"))
+		and (not REAL[1].ceo or ceo:shows("CEO TO%-DO")))
 	check("real bulletin for the officer and employee", card(off) and card(emp))
 	for _, c in ipairs(ALL) do
 		hideAll(c)

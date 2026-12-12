@@ -189,7 +189,7 @@ Turn it on with `/gnomes gank`, shift-click on the minimap button, the Settings 
 - Targeting always needs your click or key press. Addons can't choose a target by themselves, the same as Next!. The list can't change during combat, so it updates when the fight ends.
 
 ## Settings
-Click the cog in the window header, or type `/gnomes settings`: window size (70–150%, or drag the window's corner; the gank panel sizes separately by its own corner), background opacity, gank mode, callout sound, popups and the minimap button. **Done** goes back to the tab you were on, and **Slash commands** at the bottom lists the commands.
+Click the cog in the window header, or type `/gnomes settings`: window size (70–150%, or drag the window's corner; the gank panel sizes separately by its own corner), window width (100–150%: a wider window gives long names and goals room; a name that still doesn't fit shows the first name and the surname's initial, like "Zul'mara S.", and hovering the row shows it in full), background opacity, gank mode, callout sound, popups and the minimap button. **Done** goes back to the tab you were on, and **Slash commands** at the bottom lists the commands.
 
 Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel; your own line stays pinned at the bottom when it's off the page.
 

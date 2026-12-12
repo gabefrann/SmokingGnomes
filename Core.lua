@@ -52,6 +52,14 @@ end
 
 News.NOTES = {
 	{
+		version = "0.27.2",
+		new = {
+			"Window width in Settings: more desk space.",
+			"Long names stay full size: first name, initial.",
+			"Hiring shows the whole next goal.",
+		},
+	},
+	{
 		version = "0.27.1",
 		-- One line each: the toast says how many, the card lists them.
 		new = {

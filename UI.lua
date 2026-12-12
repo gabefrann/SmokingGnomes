@@ -196,6 +196,20 @@ local HEAD_Y = HEAD_GAP + 11       -- the middle of the header buttons
 local INSET = 6                    -- the page sits this far inside the frame
 local PAD = 18                     -- page margin: everything on the page lines up on it
 local CW = W - INSET * 2 - PAD * 2 -- content width
+
+-- Window width (Settings): the standard 308 times settings.width, 100% to 150%. W and CW
+-- change in place, so code reading them at refresh time follows on its own; parts sized
+-- once when built register with UI.OnWidth and are sized again when the width changes.
+UI.MAX_W = 462
+UI.widthFns = {}
+function UI.Widths()
+	W = math.floor(308 * math.max(1, math.min(1.5, SG.db.settings.width or 1)) + 0.5)
+	CW = W - INSET * 2 - PAD * 2
+end
+function UI.OnWidth(fn)
+	fn()
+	UI.widthFns[#UI.widthFns + 1] = fn
+end
 local ROW_H, ROW2_H, CASE_H = 24, 34, 38
 local PAGE_ROWS = 8                -- rows shown before a list scrolls
 local CASE_ROWS = 5                -- Spies: other cases shown before scrolling
@@ -322,13 +336,14 @@ local function rule(parent, weight)
 	return t
 end
 
--- Full names, never cut: shrink up to three sizes before the game would truncate.
-local function fitText(fs, s, maxW)
+-- Text that should stay whole: shrink up to three sizes before the game would truncate.
+-- oneSize: never shrink (names: the caller shortens them instead, so all stay one size).
+local function fitText(fs, s, maxW, oneSize)
 	fs:SetFont(fs.font, fs.size, "")
 	fs:SetWidth(0)
 	fs:SetText(s or "")
 	local size = fs.size
-	while size > fs.size - 3 and fs:GetStringWidth() > maxW do
+	while not oneSize and size > fs.size - 3 and fs:GetStringWidth() > maxW do
 		size = size - 1
 		fs:SetFont(fs.font, size, "")
 	end
@@ -649,7 +664,8 @@ local function makeRow()
 	r.dashes:SetHeight(1)
 	r.dashes:SetPoint("BOTTOMLEFT")
 	r.dashes:SetPoint("BOTTOMRIGHT")
-	for i = 0, math.floor(CW / 7) do
+	r.dashes:SetClipsChildren(true) -- drawn for the widest window, cut to this one
+	for i = 0, math.floor(UI.MAX_W / 7) do
 		local t = solid(r.dashes, "BORDER")
 		t:SetSize(4, 1)
 		t:SetPoint("LEFT", i * 7, 0)
@@ -868,14 +884,34 @@ local function snapRanks()
 	end
 end
 
--- Name (full, fitted), class colour or dot, optional star, medal and tag after it.
-local function setName(r, name, class, star, tag, medal)
+-- Name, class colour or dot, optional star, medal and tag after it. Every name is the
+-- same size: one too long for its row shows the first name and the surname's initial
+-- ("Zul'mara S."), then the first name alone; hovering the row shows it in full. A place
+-- (the Zones list) shrinks to fit instead, as "Eastern P." would say nothing.
+local function setName(r, name, class, star, tag, medal, place)
 	local extra = (star and 14 or 0) + (medal and 14 or 0)
 	if tag then
 		r.tag:SetText(tag)
 		extra = extra + math.ceil(r.tag:GetStringWidth()) + 8
 	end
-	fitText(r.name, name, math.max(40, r.nameMax - extra))
+	local maxW = math.max(40, r.nameMax - extra)
+	if place then
+		fitText(r.name, name, maxW)
+	else
+		local fs = r.name
+		fs:SetFont(fs.font, fs.size, "")
+		fs:SetWidth(0)
+		fs:SetText(name or "")
+		local first, rest = (name or ""):match("^(%S+)%s+(.+)$")
+		if first and fs:GetStringWidth() > maxW then
+			-- The initial is one whole letter, even an accented one (several bytes).
+			fs:SetText(first .. " " .. (rest:match("^[%z\1-\127\194-\244][\128-\191]*") or "") .. ".")
+			if fs:GetStringWidth() > maxW then
+				fs:SetText(first)
+			end
+		end
+		fs:SetWidth(math.min(math.ceil(fs:GetStringWidth()) + 1, maxW))
+	end
 	local cr, cg, cb = classColor(class)
 	if T.classNames and class then
 		r.name:SetTextColor(cr, cg, cb)
@@ -1220,12 +1256,13 @@ local function refreshBoard()
 		local room = CW - 36 - math.ceil(band.label:GetStringWidth()) - 16
 		-- The full name comes first: the points step aside (to the tooltip) when both don't
 		-- fit, and only a name too long for the whole band falls back to the first name.
-		fitText(band.name, full, room - math.ceil(band.pts:GetStringWidth()) - 6)
+		-- Always the band's one size, like the names on the board.
+		fitText(band.name, full, room - math.ceil(band.pts:GetStringWidth()) - 6, true)
 		if band.name:IsTruncated() then
 			band.pts:SetText("")
-			fitText(band.name, full, room)
+			fitText(band.name, full, room, true)
 			if band.name:IsTruncated() then
-				fitText(band.name, full:match("^(%S+)") or full, room)
+				fitText(band.name, full:match("^(%S+)") or full, room, true)
 			end
 		end
 		band.full = full
@@ -1345,7 +1382,7 @@ local function refreshZones()
 				local r = rows[i]
 				setupRow(r, { rank = true, c1W = 44, c2W = 56 }, ROW_H)
 				setRank(r, idx)
-				setName(r, z.zone)
+				setName(r, z.zone, nil, nil, nil, nil, true)
 				r.c1:SetText(z.month)
 				r.c2:SetText(z.n)
 				r.tipColor = ACCENT
@@ -1797,7 +1834,7 @@ local SETTING_H = 32
 
 local function buildSettings()
 	settingsPanel = CreateFrame("Frame", nil, paper)
-	settingsPanel:SetSize(CW, SETTING_H * 9 + 1)
+	settingsPanel:SetSize(CW, SETTING_H * 10 + 1)
 	local top = rule(settingsPanel, "hard")
 	top:SetPoint("TOPLEFT")
 	top:SetPoint("TOPRIGHT")
@@ -1811,7 +1848,7 @@ local function buildSettings()
 		if note then
 			local n = ptext(settingsPanel, 9, "muted", "LEFT", NUM)
 			n:SetPoint("TOPLEFT", 0, -(y + 20))
-			n:SetWidth(CW - controlW - 8)
+			UI.OnWidth(function() n:SetWidth(CW - controlW - 8) end)
 			n:SetText(note)
 		end
 		local line = rule(settingsPanel, "soft")
@@ -1881,6 +1918,8 @@ local function buildSettings()
 
 	stepper("Window size", "This window only (or drag its corner)",
 		function() return s().scale or 1 end, function(v) s().scale = v end, 0.1, 0.7, 1.5, pct)
+	stepper("Window width", "Wider: room for long names",
+		function() return s().width or 1 end, function(v) s().width = v end, 0.05, 1, 1.5, pct)
 	stepper("Background opacity", "Text stays fully visible",
 		function() return s().opacity or 0.98 end, function(v) s().opacity = v end, 0.1, 0, 1, pct)
 	toggle("Gank mode", "Call out gnomes, click to target",
@@ -1942,7 +1981,7 @@ local function buildHelp()
 		cmd:SetText(row[1])
 		local desc = ptext(helpPanel, 11, "muted")
 		desc:SetPoint("TOPLEFT", 126, y - 7)
-		desc:SetWidth(CW - 126)
+		UI.OnWidth(function() desc:SetWidth(CW - 126) end)
 		desc:SetText(row[2])
 		local line = rule(helpPanel, "soft")
 		line:SetPoint("TOPLEFT", 0, y - 26)
@@ -2109,6 +2148,10 @@ local function buildForm()
 	l:SetPoint("TOPLEFT", 0, -6)
 	l:SetText("REPORT A SPY  ·  OFFICERS ONLY")
 	form.target = makeInput(form, CW, "Full name (first and last), or blank for target", 40)
+	UI.OnWidth(function()
+		form:SetWidth(CW)
+		form.target:SetWidth(CW)
+	end)
 	form.target:SetPoint("TOPLEFT", 0, -20)
 	local post = pageButton(form, "REPORT", "red")
 	post:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -2500,7 +2543,7 @@ local function buildHead()
 	end)
 	subtitle = ptext(paper, 11, "muted", "LEFT", NUM)
 	subtitle:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -5)
-	subtitle:SetWidth(CW)
+	UI.OnWidth(function() subtitle:SetWidth(CW) end)
 	subtitle:SetWordWrap(true)
 
 	-- Page switches ("This week · All time", "Harvests · Commendations"): plain text.
@@ -2659,7 +2702,8 @@ local function buildHead()
 	-- The faint dashed line under the top 3.
 	dash = CreateFrame("Frame", nil, paper)
 	dash:SetHeight(5)
-	for i = 0, math.floor(CW / 7) do
+	dash:SetClipsChildren(true)
+	for i = 0, math.floor(UI.MAX_W / 7) do
 		local t = solid(dash, "ARTWORK")
 		t:SetSize(4, 1)
 		t:SetPoint("LEFT", i * 7, 0)
@@ -2686,7 +2730,7 @@ local function buildParts()
 		n:SetText(i)
 		local t = ptext(welcome, 12, "ink")
 		t:SetWordWrap(true)
-		t:SetWidth(CW - 24)
+		UI.OnWidth(function() t:SetWidth(CW - 24) end)
 		t:SetText(s)
 		welcome.steps[i] = { n = n, t = t }
 	end
@@ -2718,7 +2762,7 @@ local function buildParts()
 	card.name:SetPoint("TOPLEFT", 66, -23)
 	card.detail = ptext(card, 10, "muted", "LEFT", NUM)
 	card.detail:SetPoint("TOPLEFT", 66, -42)
-	card.detail:SetWidth(CW - 66 - 12)
+	UI.OnWidth(function() card.detail:SetWidth(CW - 66 - 12) end)
 	-- Reward on the label row (right), so the name below has the card's full width.
 	card.reward = ptext(card, 14, "gold", "RIGHT", NUM)
 	card.reward:SetPoint("TOPRIGHT", -10, -7)
@@ -2738,7 +2782,8 @@ local function buildParts()
 
 	-- The progress strip.
 	strip = CreateFrame("Frame", nil, paper)
-	strip:SetSize(CW, 24)
+	strip:SetHeight(24)
+	UI.OnWidth(function() strip:SetWidth(CW) end)
 	strip:SetPoint("BOTTOMLEFT", PAD, 32)
 	local stripTop = rule(strip, "soft")
 	stripTop:SetPoint("TOPLEFT")
@@ -2756,7 +2801,8 @@ local function buildParts()
 	-- has one set. The progress strip moves up to make room.
 	do
 		local q = CreateFrame("Frame", nil, paper)
-		q:SetSize(CW, 24)
+		q:SetHeight(24)
+		UI.OnWidth(function() q:SetWidth(CW) end)
 		q:SetPoint("BOTTOMLEFT", PAD, 32)
 		local top = rule(q, "soft")
 		top:SetPoint("TOPLEFT")
@@ -2788,7 +2834,8 @@ local function buildParts()
 
 	-- Lab Log: your career.
 	careerBox = CreateFrame("Frame", nil, paper, "BackdropTemplate")
-	careerBox:SetSize(CW, 66)
+	careerBox:SetHeight(66)
+	UI.OnWidth(function() careerBox:SetWidth(CW) end)
 	careerBox:SetPoint("BOTTOMLEFT", PAD, 12)
 	careerBox:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
 	themed(function()
@@ -2819,12 +2866,15 @@ local function buildParts()
 
 	-- Field Report: three stat boxes.
 	stats = {}
-	local boxW = (CW - 16) / 3
 	local STAT_LABELS = { { "YOU THIS WEEK", "" }, { "OF THEM GNOMES", "count for points" }, { "YOU LIFETIME", "Alliance" } }
 	for i, s in ipairs(STAT_LABELS) do
 		local b = CreateFrame("Frame", nil, paper, "BackdropTemplate")
-		b:SetSize(boxW, 62)
-		b:SetPoint("BOTTOMLEFT", PAD + (i - 1) * (boxW + 8), 34)
+		UI.OnWidth(function()
+			local boxW = (CW - 16) / 3
+			b:SetSize(boxW, 62)
+			b:ClearAllPoints()
+			b:SetPoint("BOTTOMLEFT", PAD + (i - 1) * (boxW + 8), 34)
+		end)
 		b:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
 		themed(function()
 			b:SetBackdropColor(T.ink[1], T.ink[2], T.ink[3], T.wash)
@@ -2861,7 +2911,6 @@ local function buildParts()
 		tint(awardsPanel.bar.fill, T.gold)
 	end)
 	awardsPanel.badges = {}
-	local colW = CW / 5
 	for row, label in ipairs(ns.Awards.ROWS) do
 		local y = 26 + (row - 1) * (14 + ROW_GAP)
 		local l = ptext(awardsPanel, 9, "muted", "LEFT", NUM)
@@ -2871,7 +2920,11 @@ local function buildParts()
 		for i = 1, 5 do
 			local b = CreateFrame("Button", nil, awardsPanel)
 			b:SetSize(BADGE, BADGE)
-			b:SetPoint("TOPLEFT", (i - 1) * colW + (colW - BADGE) / 2, -(y + 14))
+			UI.OnWidth(function()
+				local colW = CW / 5
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", (i - 1) * colW + (colW - BADGE) / 2, -(y + 14))
+			end)
 			b.ring = disc(b, BADGE, "ARTWORK", 0)
 			b.ring:SetPoint("CENTER")
 			b.icon = b:CreateTexture(nil, "ARTWORK", nil, 2)
@@ -2914,7 +2967,7 @@ local function buildParts()
 
 	empty = ptext(paper, 12, "muted", "CENTER")
 	empty:SetPoint("TOP", 0, -80)
-	empty:SetWidth(CW - 20)
+	UI.OnWidth(function() empty:SetWidth(CW - 20) end)
 	empty:SetWordWrap(true)
 end
 
@@ -2939,6 +2992,7 @@ local function refreshWelcome()
 end
 
 local function build()
+	UI.Widths()
 	buildFrame()
 	buildHead()
 	buildParts()
@@ -2972,6 +3026,15 @@ function UI.ApplyLook()
 			frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
 			s.pos = { "TOPLEFT", "BOTTOMLEFT", l, t }
 		end
+	end
+	local oldW = W
+	UI.Widths()
+	if W ~= oldW then -- Window width changed: everything sized once follows
+		frame:SetWidth(W)
+		for _, fn in ipairs(UI.widthFns) do
+			fn()
+		end
+		layoutTabs()
 	end
 	frame:SetBackdropColor(WOOD[1], WOOD[2], WOOD[3], a)
 	paper.bg:SetVertexColor(T.paper[1], T.paper[2], T.paper[3], a)
@@ -3173,18 +3236,24 @@ local function goalBand(p)
 	band.star:SetTexture(STAR_TEX)
 	band.full = nil
 	band.pts:SetText("")
+	local name = "None set yet"
+	band.label:SetText("Next goal")
 	if goal then
-		band.label:SetText("Next goal")
-		band.name:SetText(capital(ns.Hiring.GoalText(goal)))
+		name = capital(ns.Hiring.GoalText(goal))
 		if n > 1 then
 			band.pts:SetText(("%d of %d"):format(i, n))
 		end
 	elseif n > 0 then
 		band.label:SetText("Recruiting goals")
-		band.name:SetText("All won")
-	else
-		band.label:SetText("Next goal")
-		band.name:SetText("None set yet")
+		name = "All won"
+	end
+	-- Sized for this goal (the band's name keeps the last page's width otherwise): the
+	-- goal first, "1 of 3" steps aside to the tooltip when both don't fit.
+	local room = CW - 36 - math.ceil(band.label:GetStringWidth()) - 16
+	fitText(band.name, name, room - math.ceil(band.pts:GetStringWidth()) - 6)
+	if band.name:IsTruncated() then
+		band.pts:SetText("")
+		fitText(band.name, name, room)
 	end
 	local tip = { "Recruiting goals" }
 	for _, g in ipairs(p.goals) do
@@ -3428,7 +3497,8 @@ local function buildForm()
 	local C = ns.Contest
 	local f = CreateFrame("Frame", nil, paper)
 	contestForm = f
-	f:SetSize(CW, FORM_H)
+	f:SetHeight(FORM_H)
+	UI.OnWidth(function() f:SetWidth(CW) end)
 	local top = rule(f, "hard")
 	top:SetPoint("TOPLEFT")
 	top:SetPoint("TOPRIGHT")
@@ -3451,6 +3521,7 @@ local function buildForm()
 		openMenu(self, races, choice.race, function(v) choice.race = v end)
 	end)
 	f.class = dropdown(f, CW - 52 - 98 - 6)
+	UI.OnWidth(function() f.class:SetWidth(CW - 52 - 98 - 6) end)
 	f.class:SetPoint("LEFT", f.race, "RIGHT", 6, 0)
 	f.class:SetScript("OnClick", function(self)
 		openMenu(self, classes, choice.class, function(v) choice.class = v end)
@@ -3596,7 +3667,8 @@ end
 function hf.build()
 	local H = ns.Hunt
 	local f = CreateFrame("Frame", nil, paper)
-	f:SetSize(CW, FORM_H)
+	f:SetHeight(FORM_H)
+	UI.OnWidth(function() f:SetWidth(CW) end)
 	local top = rule(f, "hard")
 	top:SetPoint("TOPLEFT")
 	top:SetPoint("TOPRIGHT")
@@ -3610,6 +3682,7 @@ function hf.build()
 	end
 	row("Where", 0)
 	f.zone = dropdown(f, CW - 52)
+	UI.OnWidth(function() f.zone:SetWidth(CW - 52) end)
 	f.zone:SetPoint("TOPLEFT", 52, -4)
 	f.zone:SetScript("OnClick", function(self)
 		local zones = H.Zones()
@@ -3632,7 +3705,7 @@ function hf.build()
 	forText:SetText("for")
 	local note = ptext(f, 10, "muted", "LEFT", NUM)
 	note:SetPoint("TOPLEFT", 0, -64)
-	note:SetWidth(CW)
+	UI.OnWidth(function() note:SetWidth(CW) end)
 	note:SetWordWrap(true)
 	note:SetText("Everyone with the addon gets the call: now, and again when it starts. It counts the company's gnomes in that zone while it runs.")
 	local go = pageButton(f, "CALL THE HUNT", "gold")
