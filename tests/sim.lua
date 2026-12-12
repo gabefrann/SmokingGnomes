@@ -167,7 +167,8 @@ local function widgetMethods(client)
 	function M:GetStringWidth()
 		local t = (self._text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "XX")
 		local size = self._font and self._font[2] or 12
-		return #t * size * 0.5
+		local caps = select(2, t:gsub("%u", "")) -- capitals run wider ("REWARD" at 9 is about 40px in game)
+		return (#t + caps * 0.4) * size * 0.5
 	end
 	M.GetUnboundedStringWidth = M.GetStringWidth
 	function M:GetStringHeight() return 12 end
@@ -203,7 +204,12 @@ local function widgetMethods(client)
 	function M:SetValue(v) self._value = v end
 	function M:GetMinMaxValues() return 0, 1 end
 	function M:IsPlaying() return false end
-	function M:GetTextColor() return 1, 1, 1, 1 end
+	-- Colours are kept (white until set, as in the game), so a test can tell a painted part
+	-- from one that missed its theme.
+	function M:SetTextColor(r, g, b) self._tc = { r, g, b } end
+	function M:GetTextColor() local c = self._tc or { 1, 1, 1 }; return c[1], c[2], c[3], 1 end
+	function M:SetBackdropColor(r, g, b, a) self._bg = { r, g, b, a } end
+	function M:SetBackdropBorderColor(r, g, b, a) self._edge = { r, g, b, a } end
 	function M:GetVertexColor() return 1, 1, 1, 1 end
 	function M:GetTexture() return self._tex end
 	function M:SetTexture(t) self._tex = t; return true end
@@ -217,8 +223,8 @@ local function widgetMethods(client)
 	function M:GetUnit() return nil, self._unit end
 	-- Everything else the addon calls only changes looks: no-ops. Unknown keys stay nil,
 	-- as in the game, so a misspelt method still fails here.
-	for _, m in ipairs({ "SetPoint", "ClearAllPoints", "SetAllPoints", "SetBackdrop", "SetBackdropColor",
-		"SetBackdropBorderColor", "SetVertexColor", "SetTextColor", "EnableMouse", "EnableMouseWheel", "SetWordWrap",
+	for _, m in ipairs({ "SetPoint", "ClearAllPoints", "SetAllPoints", "SetBackdrop",
+		"SetVertexColor", "EnableMouse", "EnableMouseWheel", "SetWordWrap",
 		"SetFrameStrata", "SetAlpha", "SetTexCoord", "SetJustifyH", "SetJustifyV", "SetShadowOffset", "SetShadowColor",
 		"SetFrameLevel", "RegisterForDrag", "RegisterForClicks", "StopMovingOrSizing", "StartMoving", "StartSizing",
 		"SetMovable", "SetResizable", "SetResizeBounds", "SetMinResize", "SetMaxResize", "SetHighlightTexture",

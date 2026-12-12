@@ -52,6 +52,14 @@ end
 
 News.NOTES = {
 	{
+		version = "0.27.3",
+		new = {
+			"Survey tab: hovering it works for multi-tick voters.",
+			"Hunt and contest forms open in company gold.",
+			"Column headings print in full: REWARD, not REWA.",
+		},
+	},
+	{
 		version = "0.27.2",
 		new = {
 			"Window width in Settings: more desk space.",

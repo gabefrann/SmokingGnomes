@@ -785,6 +785,7 @@ local function namesOf(set)
 	end
 	return table.concat(out, ", ", 1, #out - 1) .. " and " .. out[#out]
 end
+Survey.NamesOf = namesOf
 
 local function votes()
 	local id = Survey.CURRENT.id

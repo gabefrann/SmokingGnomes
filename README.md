@@ -238,7 +238,7 @@ Long lists (Production Report, PvP, Payroll, spies) scroll with the mouse wheel;
 | `/gnomes welcome` | Show the short how-it-works page again (it opens by itself the first time) |
 | `/gnomes commendations` | Open the Lab Log on your commendations |
 | `/gnomes memo` | Show last week's memo again |
-| `/gnomes demo` | Fill the window with a made-up company for screenshots. Nothing is saved or sent; it ends on `/gnomes demo`, closing the window or combat |
+| `/gnomes demo` | Fill the window with a made-up company for screenshots, staffed with made-up names (yours included). Nothing is saved or sent, and guild news that arrives meanwhile is filed when it ends; it ends on `/gnomes demo`, closing the window or combat |
 | `/gnomes ranks` | Every job title, the honorable gnomes it takes and its weekly salary, with your place marked |
 | `/gnomes payroll` | Open the Payroll view: last week's salaries |
 | `/gnomes payroll paid` | CEO: mark last week's payroll as paid |

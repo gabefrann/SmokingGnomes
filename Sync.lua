@@ -673,11 +673,29 @@ function Sync.Who()
 	end)
 end
 
+-- Demo mode (screenshots): the window shows a made-up company, so real news from the guild
+-- waits here and lands in the real data once the demo ends (none of it shows in a shot or
+-- gets lost with the demo's throwaway copy).
+local held = {}
+function Sync.ReplayHeld()
+	local list = held
+	held = {}
+	for _, m in ipairs(list) do
+		Sync.OnMessage(m[1], m[2], m[3], m[4])
+	end
+end
+
 function Sync.OnMessage(prefix, text, channel, sender)
 	if SG.secret(prefix) or SG.secret(text) or SG.secret(channel) or SG.secret(sender) then
 		return
 	end
 	if prefix ~= SG.PREFIX or channel ~= "GUILD" or type(text) ~= "string" then
+		return
+	end
+	if SG.demo then
+		if #held < 3000 then
+			held[#held + 1] = { prefix, text, channel, sender }
+		end
 		return
 	end
 	sender = SG.fullName(sender)

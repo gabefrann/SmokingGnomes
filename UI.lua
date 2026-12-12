@@ -970,13 +970,18 @@ local function setHeads(s)
 	heads.c2:ClearAllPoints()
 	heads.c1:ClearAllPoints()
 	local right = s.right or 0
+	-- A heading never gets cut ("REWA..."): it's right-aligned, so it can run left past a narrow
+	-- column. A fixed room, not a measurement: the game can report the cut width right after a
+	-- change, which is how the first try at this still showed "REWA...".
+	local function fit(fs, text, w)
+		fs:SetWidth(math.max(w, 90))
+		fs:SetText(text or "")
+	end
 	heads.c2:SetPoint("BOTTOMRIGHT", -right, 4)
-	heads.c2:SetWidth(s.c2W or 60)
-	heads.c2:SetText(s.c2 or "")
+	fit(heads.c2, s.c2, s.c2W or 60)
 	right = right + (s.c2W or 0) + 6
 	heads.c1:SetPoint("BOTTOMRIGHT", -right, 4)
-	heads.c1:SetWidth(s.c1W or 60)
-	heads.c1:SetText(s.c1 or "")
+	fit(heads.c1, s.c1, s.c1W or 60)
 	place(heads, 18)
 	cursor = cursor + 4
 end
@@ -2503,13 +2508,13 @@ local function buildFrame()
 	end)
 	sv:HookScript("OnEnter", function(self)
 		local S = ns.Survey
-		local mine = S.MyChoice()
+		local mine = S.MyPicks() -- every tick: a ballot of several isn't one option's number
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
 		GameTooltip:AddLine("Staff survey", 1, 1, 1)
 		if S.State() ~= "open" then
 			GameTooltip:AddLine("Closed. Click for the results.", MUTED[1], MUTED[2], MUTED[3], true)
 		elseif mine then
-			GameTooltip:AddLine("You voted: " .. S.CURRENT.options[mine][1], GOLD[1], GOLD[2], GOLD[3], true)
+			GameTooltip:AddLine("You voted: " .. S.NamesOf(mine), GOLD[1], GOLD[2], GOLD[3], true)
 			GameTooltip:AddLine("You can change it until " .. S.LastDay() .. ".", MUTED[1], MUTED[2], MUTED[3], true)
 		else
 			GameTooltip:AddLine("R&D asks what to build next. Vote until " .. S.LastDay() .. ".", MUTED[1], MUTED[2], MUTED[3], true)
@@ -3495,6 +3500,7 @@ end
 -- Three rows (target, when, prize and fair fights) and the start button.
 local function buildForm()
 	local C = ns.Contest
+	local first = #themers + 1 -- built on first use, after the theme was applied: paint these below
 	local f = CreateFrame("Frame", nil, paper)
 	contestForm = f
 	f:SetHeight(FORM_H)
@@ -3582,6 +3588,9 @@ local function buildForm()
 	end)
 	go:HookScript("OnLeave", GameTooltip_Hide)
 	f:Hide()
+	for i = first, #themers do
+		themers[i]()
+	end
 end
 
 local function refreshForm()
@@ -3666,6 +3675,7 @@ end
 
 function hf.build()
 	local H = ns.Hunt
+	local first = #themers + 1 -- built on first use, after the theme was applied: paint these below
 	local f = CreateFrame("Frame", nil, paper)
 	f:SetHeight(FORM_H)
 	UI.OnWidth(function() f:SetWidth(CW) end)
@@ -3726,6 +3736,9 @@ function hf.build()
 	end)
 	f:Hide()
 	hf.form = f
+	for i = first, #themers do
+		themers[i]()
+	end
 end
 
 function UI.RefreshHuntForm()
@@ -3978,9 +3991,12 @@ do
 -- saved or sent: SG.db points at a throwaway copy, the send queue pauses, and the
 -- weekly guild chat line can't fire. It ends on /gnomes demo, closing the window,
 -- entering combat or logging out, and everything is back exactly as it was.
+-- No real names either: you're a made-up employee while it's on (SG.myName is swapped
+-- for DEMO_YOU and back), and the CEO is made up too.
 ---------------------------------------------------------------------------
 
-local realDB
+local realDB, realName
+local DEMO_YOU, DEMO_CEO = "Grak Tuskborn", "Morgash Goldtusk"
 
 local DEMO_STAFF = {
 	-- name, class, week gnomes, week points, total, honorable, last week points, last week gnomes, Alliance week, Alliance lifetime
@@ -4044,7 +4060,7 @@ local function buildDemoDB()
 	for i, row in ipairs(DEMO_STAFF) do
 		db.players[row[1]] = demoEntry(row, cur, now, bits(awards[i]), bits(firsts[i]))
 	end
-	local meRow = { SG.myName, (realDB.players[SG.myName] or {}).class or "PRIEST" }
+	local meRow = { SG.myName, (realDB.players[realName] or {}).class or "PRIEST" } -- your real class
 	for i = 3, #DEMO_ME do
 		meRow[i] = DEMO_ME[i]
 	end
@@ -4107,7 +4123,7 @@ local function buildDemoDB()
 
 	-- Recruiting race (Report, Hiring): three goals, four officers with recruits, two of
 	-- them waiting for the CEO, five still below level 20, one struck and one who left.
-	local ceo = SG.guildMaster or DEMO_STAFF[1][1]
+	local ceo = DEMO_CEO
 	db.hiring = { start = now - 12 * 86400, by = ceo, u = now - 12 * 86400, goals = {
 		{ n = 10, gold = 100, winner = "", paid = 0 }, { n = 25, gold = 250, winner = "", paid = 0 },
 		{ n = 50, gold = 500, winner = "", paid = 0 } } }
@@ -4219,7 +4235,11 @@ function UI.Demo(on)
 			SG.print("Demo mode can't start in combat.")
 			return
 		end
-		realDB = SG.db
+		if _G.SmokingGnomesMemo then
+			_G.SmokingGnomesMemo:Hide() -- your real memo has your name on it
+		end
+		realDB, realName = SG.db, SG.myName
+		SG.myName = DEMO_YOU
 		SG.db = buildDemoDB()
 		SG.demo = true
 		if not demoWatch then
@@ -4240,9 +4260,10 @@ function UI.Demo(on)
 		SG.print("Demo mode: a made-up company for screenshots. Nothing is saved or sent. "
 			.. "It ends with /gnomes demo, closing the window or entering combat.")
 	elseif not on and realDB then
-		SG.db = realDB
-		realDB = nil
+		SG.db, SG.myName = realDB, realName
+		realDB, realName = nil, nil
 		SG.demo = nil
+		ns.Sync.ReplayHeld() -- what the guild sent meanwhile goes into the real data
 		setDim(false)
 		UI.Refresh()
 		SG.print("Demo mode off: your real numbers are back.")

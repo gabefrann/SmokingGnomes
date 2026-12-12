@@ -131,10 +131,47 @@ noErrors("every view and the memo")
 check("officer's Production Report lists the officer", off:shows("Lih Zaddi"))
 
 -- Demo mode: the made-up company, every view, then back.
+local realMe, realCEO = off.ns.SG.myName, off.ns.SG.guildMaster
 try("demo on", off.ns.UI.Demo, true)
 Sim.advance(1)
 check("demo mode on", off.ns.SG.demo == true)
 everyView(off, "demo")
+-- Screenshots show no real names: you're a made-up employee, and so is the CEO.
+check("demo: you're a made-up employee", off.ns.SG.myName == "Grak Tuskborn", off.ns.SG.myName)
+check("demo: the real guild master is known (so the next check means something)", realCEO ~= nil)
+do
+	local leaks = {}
+	for _, v in ipairs(VIEWS) do
+		off.ns.UI.ShowView(v, true)
+		Sim.advance(1)
+		for _, w in ipairs(off.widgets) do
+			local t = w._text
+			if t and w:IsVisible() and (t:find(realMe, 1, true) or t:find(realMe:match("^(%S+)"), 1, true)
+				or (realCEO and t:find(realCEO:match("^(%S+)"), 1, true))) then
+				leaks[#leaks + 1] = v .. ": " .. t
+			end
+		end
+	end
+	check("demo: no real name on any page", #leaks == 0, leaks[1])
+	-- Column headings are whole on every page ("REWARD", not "REWA...").
+	local cut
+	local HEADINGS = {}
+	for _, h in ipairs({ "REWARD", "STATUS", "POINTS", "GNOMES", "HONORABLE", "WEEK", "LIFETIME", "MONTH",
+		"ALL TIME", "HIRED", "ON TRIAL", "SALARY", "PAID", "KILLS" }) do
+		HEADINGS[h] = true
+	end
+	for _, v in ipairs(VIEWS) do
+		off.ns.UI.ShowView(v, true)
+		Sim.advance(1)
+		for _, w in ipairs(off.widgets) do
+			local t = w._text
+			if t and HEADINGS[t] and w:IsVisible() and (w._w or 0) > 0 and w:GetStringWidth() > w._w + 0.01 then
+				cut = cut or (v .. ": " .. t)
+			end
+		end
+	end
+	check("demo: column headings are never cut", cut == nil, cut)
+end
 -- One size for every name: too long for the row, it's the first name and the surname's
 -- initial ("Zul'mara S."), never a smaller font or a cut.
 local function nameShown(c, s)
@@ -198,6 +235,24 @@ try("contest form at the standard width", off.ns.UI.ContestForm)
 try("hunt form at the standard width", off.ns.UI.ShowView, "huntform", true)
 Sim.advance(1)
 check("the hunt form is built (and shows)", off:shows("CALL THE HUNT"))
+-- Parts built the first time a form opens get the theme's colours right away (the CALL THE
+-- HUNT and START CONTEST buttons were plain white on the first open).
+for _, label in ipairs({ "CALL THE HUNT", "START CONTEST" }) do
+	local fs
+	for _, w in ipairs(off.widgets) do
+		if w._text and w._text:upper() == label then
+			fs = w
+		end
+	end
+	local btn = fs and fs._parent
+	local tr, tg, tb = 1, 1, 1
+	if fs then
+		tr, tg, tb = fs:GetTextColor()
+	end
+	local edge = btn and btn._edge
+	check(label .. " is gold on the first open", edge ~= nil and edge[3] < 0.1 and tb < 0.1 and tr > 0.9,
+		("text %.2f,%.2f,%.2f  border %s"):format(tr, tg, tb, edge and ("%.2f,%.2f,%.2f"):format(edge[1], edge[2], edge[3]) or "never set"))
+end
 wset.width = 1.3
 try("wider window", off.ns.UI.ApplyLook)
 try("wider window refresh", off.ns.UI.ShowView, "hiring", true)
@@ -246,9 +301,31 @@ try("demo contest form", off.ns.UI.ContestForm)
 Sim.advance(1)
 check("demo: the contest form shows", off:shows("NEW CONTEST"))
 try("demo memo", off.ns.UI.ShowMemo)
+-- Real news from the guild during the demo waits for it to end: none of it shows in the
+-- made-up company, and none of it is lost with the demo's copy.
+local okSpy = ceo.ns.Bounty.Post("Stickman Lol", "5g")
+Sim.advance(30)
+local function hasCase(c, who)
+	for _, b in pairs(c.ns.SG.db.bounties or {}) do
+		if b.target == who then
+			return true
+		end
+	end
+end
+check("the CEO posts a real spy case during the officer's demo", okSpy == true and hasCase(ceo, "Stickman Lol"))
+check("demo: a real case from the guild doesn't show up in the made-up company", not hasCase(off, "Stickman Lol"))
 try("demo off", off.ns.UI.Demo, false)
 Sim.advance(1)
 check("demo mode off", not off.ns.SG.demo)
+check("demo off: your own name is back", off.ns.SG.myName == realMe, off.ns.SG.myName)
+check("demo off: the case sent meanwhile is in the real data", hasCase(off, "Stickman Lol"))
+for _, c in ipairs(ALL) do -- tidy up: later checks count the spy cases
+	for id, b in pairs(c.ns.SG.db.bounties or {}) do
+		if b.target == "Stickman Lol" then
+			c.ns.SG.db.bounties[id] = nil
+		end
+	end
+end
 check("demo left the real numbers alone", off.ns.SG.me().total == 1, off.ns.SG.me().total)
 noErrors("demo mode")
 
@@ -858,6 +935,27 @@ do
 	Sim.advance(10)
 	local mine = emp.ns.Survey.MyPicks()
 	check("employee's two ticks filed", mine and mine[1] and mine[2] and not mine[3], emp.ns.Survey.MyChoice())
+	-- Hovering the survey tab names every tick (0.27.1 and 0.27.2 errored on a ballot of several).
+	local function surveyTabTip(c)
+		for _, w in ipairs(c.widgets) do
+			if w._tex == "Interface\\GossipFrame\\PetitionGossipIcon" then
+				local tab = w
+				while tab and not tab._scripts.OnEnter do
+					tab = tab._parent
+				end
+				if tab then
+					local tt = c.env.GameTooltip
+					tt:SetOwner()
+					local ok, err = try(c.name .. " survey tab hover", tab._scripts.OnEnter, tab)
+					return ok and table.concat(tt._lines or {}, " / ") or ("error: " .. tostring(err))
+				end
+			end
+		end
+		return "no survey tab"
+	end
+	local tabTip = surveyTabTip(emp)
+	check("survey tab hover names both ticks", tabTip:find("You voted: More contests and Arena night", 1, true) ~= nil, tabTip)
+	Sim.errors = {} -- reported above; keeps the later stages' error checks about their own stage
 	check("results show after voting", emp:shows("More contests  %(your vote%)") and emp:shows("Arena night  %(your vote%)"))
 	local counts, total = off.ns.Survey.Results()
 	check("the guild got both ticks, one ballot", total == 1 and counts[1] == 1 and counts[2] == 1 and counts[3] == 0, total)
