@@ -83,7 +83,7 @@ Whoever won Employee of the Week most often in a month is **Employee of the Mont
 - **The list:** withdrawn reports disappear straight away, expired ones after a day, and eliminated spies stay on the tab as trophies until the weekly reset.
 - **Expiry:** reports expire after 7 days. The officer who reported a spy can withdraw it with shift + right-click on the Spies tab, or `/gnomes spy cancel Fizzwick`.
 - **Portraits:** a spy shows their race icon (or class icon) once anyone in the guild running the addon has seen them up close (target, mouseover or nameplate). Reporting your current target includes their look straight away. The addon remembers enemy players it has seen for 30 days. Guildmates who were offline get the portrait with the case when they next log in. A spy the company has already harvested shows the gnome icon straight away (the male one, as kill records don't say which) until someone sees them up close.
-- **Last seen:** once anyone running the addon spots a reported spy, the case says where and when ("Seen in Felwood, 20m ago"). Sightings go to the guild every 5 minutes at most per spy.
+- **Last seen:** once anyone running the addon spots a reported spy, the case says where and when ("Seen in Felwood, 20m ago"). Sightings go to the guild every 5 minutes at most per spy. **This shares your zone, with gank mode on or off:** when you see a reported spy up close (target, mouseover or nameplate), guildmates with the addon are told your name, the zone and the time. Nothing is sent when no reported spy is near.
 - **What everyone sees:** a popup when a spy is reported or eliminated, a red "Corporate spy" line when hovering them in the world, and "Spies eliminated" in each player's tooltip on the board.
 - Notices and claims are signed and relayed the same way as kill counts, so people who were offline still get them.
 
@@ -145,7 +145,7 @@ R&D asks the staff what to build next. The question ships with the addon, so nob
 - Every gnome kill is shared with the guild as a small signed record.
 - Hovering an Alliance player shows "Smoked by the company: 3×", plus who has killed them most often. Regulars get a label: Repeat customer (3), Loyal patient (10), Lifetime subscriber (25).
 - The **Lab Log** shows the same count next to each of your kills.
-- When you log in, guildmates send only the kills made since you were last online.
+- When you log in, guildmates send only the kills made since you were last online. Your addon tells them when that was, for the character you're on; it doesn't say when you played your others.
 - Counting starts with version 0.8.0. Earlier kills aren't included.
 
 ## Commendations

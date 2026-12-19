@@ -16,6 +16,19 @@ do
 	SG.RELEASE = v:match("^%d+%.%d+") and v or "dev"
 end
 
+-- Text from another player's addon with line breaks or other control characters is forged:
+-- nothing the addon sends has any, and they could fake extra lines in the chat window.
+function SG.forged(text)
+	return text:find("[%z\1-\31\127]") ~= nil
+end
+
+-- A release as the addon writes it ("0.27.2" or "dev"), or nil for anything else.
+function SG.releaseText(v)
+	if type(v) == "string" and #v <= 16 and (v == "dev" or v:match("^%d+%.%d+[%d%.]*$")) then
+		return v
+	end
+end
+
 -- Compares "1.2.3" style versions: returns true when a is newer than b.
 function SG.newer(a, b)
 	if type(a) ~= "string" or type(b) ~= "string" or a == "dev" or b == "dev" then
@@ -2105,8 +2118,12 @@ f:SetScript("OnEvent", function(_, event, ...)
 		clearTestKills()
 		prune()
 		SG.me()
-		SG.prevOnline = SG.db.lastOnline -- tells guildmates which kills I missed
-		SG.db.lastOnline = SG.now()
+		-- When this character was last on: tells guildmates which kills I missed. Kept per
+		-- character, so logging in doesn't tell the guild when I played my others.
+		SG.db.lastOn = SG.db.lastOn or {}
+		SG.db.lastOnline = nil -- until 0.27.2: one time for the whole account
+		SG.prevOnline = SG.db.lastOn[SG.myName]
+		SG.db.lastOn[SG.myName] = SG.now()
 		ns.Ledger.Load()
 		if legacy then
 			SG.mergeLegacy(legacy)
@@ -2126,7 +2143,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 		-- spy bounties, numbers restored from the guild).
 		C_Timer.After(8, ns.Awards.Check)
 		C_Timer.NewTicker(30, function()
-			SG.db.lastOnline = SG.now()
+			SG.db.lastOn[SG.myName] = SG.now()
 			resolvePending()
 			ns.Awards.Check()
 			ns.Payroll.Remind() -- the CEO's pay to-do, once per session per week

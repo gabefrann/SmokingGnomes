@@ -25,3 +25,4 @@ jobs:
           luac5.1 -p *.lua
           lua5.1 tests/awards_test.lua .
           lua5.1 tests/client_test.lua .
+          lua5.1 tests/review_test.lua .

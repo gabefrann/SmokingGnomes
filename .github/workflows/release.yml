@@ -26,6 +26,7 @@ jobs:
           luac5.1 -p *.lua
           lua5.1 tests/awards_test.lua .
           lua5.1 tests/client_test.lua .
+          lua5.1 tests/review_test.lua .
 
       # Every release tells the guild what changed and the CEO what to do: the company
       # bulletin's newest entry (ns.News.NOTES in Core.lua) must be this version.

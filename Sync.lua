@@ -689,7 +689,7 @@ function Sync.OnMessage(prefix, text, channel, sender)
 	if SG.secret(prefix) or SG.secret(text) or SG.secret(channel) or SG.secret(sender) then
 		return
 	end
-	if prefix ~= SG.PREFIX or channel ~= "GUILD" or type(text) ~= "string" then
+	if prefix ~= SG.PREFIX or channel ~= "GUILD" or type(text) ~= "string" or SG.forged(text) then
 		return
 	end
 	if SG.demo then
@@ -707,7 +707,8 @@ function Sync.OnMessage(prefix, text, channel, sender)
 
 	local p = { strsplit("|", text) }
 	local kind = p[1]
-	noteInstall(sender, kind == "H" and p[4] or kind == "V" and p[3] or nil)
+	local release = SG.releaseText(kind == "H" and p[4] or kind == "V" and p[3] or nil)
+	noteInstall(sender, release)
 	if kind == "Q" then
 		-- Someone ran /gnomes who: answer with my release after a short random wait.
 		C_Timer.After(math.random() * 3, function()
@@ -716,7 +717,7 @@ function Sync.OnMessage(prefix, text, channel, sender)
 		return
 	end
 	if kind == "H" or kind == "V" then
-		local theirs = kind == "H" and p[4] or p[3]
+		local theirs = release
 		noteVersion(theirs)
 		-- Tell someone on an older release (or one too old to say) that a newer one exists.
 		if kind == "H" and (not theirs or SG.newer(SG.RELEASE, theirs)) then

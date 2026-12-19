@@ -156,6 +156,9 @@ local function widgetMethods(client)
 	function M:GetFrameLevel() return 1 end
 	function M:GetFrameStrata() return "MEDIUM" end
 	function M:GetNumPoints() return 1 end
+	-- The last anchor is kept, so a test can tell what a part hangs on.
+	function M:SetPoint(...) self._point = { ... } end
+	function M:ClearAllPoints() self._point = nil end
 	function M:GetPoint() return "CENTER", UIParent, "CENTER", 0, 0 end
 	function M:GetObjectType() return self._kind end
 	function M:IsMouseOver() return false end
@@ -179,7 +182,12 @@ local function widgetMethods(client)
 	function M:IsTruncated()
 		return self._wrap == false and (self._w or 0) > 0 and self:GetStringWidth() > self._w + 0.01
 	end
-	function M:SetAttribute(k, v) self._attr[k] = v end
+	function M:SetAttribute(k, v)
+		if self._secure and client.combat then
+			error("blocked action: SetAttribute on " .. tostring(self._name) .. " in combat")
+		end
+		self._attr[k] = v
+	end
 	function M:GetAttribute(k) return self._attr[k] end
 	function M:CreateTexture(name) return newWidget(client, "Texture", name, self) end
 	function M:CreateMaskTexture(name) return newWidget(client, "MaskTexture", name, self) end
@@ -223,7 +231,7 @@ local function widgetMethods(client)
 	function M:GetUnit() return nil, self._unit end
 	-- Everything else the addon calls only changes looks: no-ops. Unknown keys stay nil,
 	-- as in the game, so a misspelt method still fails here.
-	for _, m in ipairs({ "SetPoint", "ClearAllPoints", "SetAllPoints", "SetBackdrop",
+	for _, m in ipairs({ "SetAllPoints", "SetBackdrop",
 		"SetVertexColor", "EnableMouse", "EnableMouseWheel", "SetWordWrap",
 		"SetFrameStrata", "SetAlpha", "SetTexCoord", "SetJustifyH", "SetJustifyV", "SetShadowOffset", "SetShadowColor",
 		"SetFrameLevel", "RegisterForDrag", "RegisterForClicks", "StopMovingOrSizing", "StartMoving", "StartSizing",
@@ -326,6 +334,7 @@ function Sim.client(name, opts)
 	env.SlashCmdList = {}
 	env.StaticPopupDialogs = {}
 	env.StaticPopup_Show = function(which, a, b, data)
+		c.popupText = env.StaticPopupDialogs[which].text:format(a, b) -- as the game does: a stray % breaks it
 		c.lastPopup = { which = which, a = a, b = b, data = data, dialog = env.StaticPopupDialogs[which] }
 		return {}
 	end
@@ -354,7 +363,11 @@ function Sim.client(name, opts)
 		end,
 	}
 	-- frames
-	env.CreateFrame = function(kind, fname, parent) return newWidget(c, kind or "Frame", fname, parent) end
+	env.CreateFrame = function(kind, fname, parent, template)
+		local w = newWidget(c, kind or "Frame", fname, parent)
+		w._secure = template ~= nil and template:find("Secure", 1, true) ~= nil
+		return w
+	end
 	env.UIParent = newWidget(c, "Frame", "UIParent")
 	env.Minimap = newWidget(c, "Frame", "Minimap")
 	env.GameTooltip = newWidget(c, "GameTooltip", "GameTooltip")

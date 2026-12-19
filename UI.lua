@@ -680,13 +680,13 @@ local function makeRow()
 	-- whole screen pixels after each layout, at any window size.
 	-- The box is only an anchor: the rings stay textures of the row itself, because a
 	-- child frame would draw over the row's text and hide the number.
-	r.medal = CreateFrame("Frame", nil, r)
-	r.medal:SetSize(18, 18)
-	r.medal:SetPoint("CENTER", r, "LEFT", 9, 0)
+	r.rankBox = CreateFrame("Frame", nil, r)
+	r.rankBox:SetSize(18, 18)
+	r.rankBox:SetPoint("CENTER", r, "LEFT", 9, 0)
 	r.ringO = disc(r, 18, "ARTWORK", 0)
 	r.ringI = disc(r, 14, "ARTWORK", 1)
-	r.ringO:SetPoint("CENTER", r.medal, "CENTER")
-	r.ringI:SetPoint("CENTER", r.medal, "CENTER")
+	r.ringO:SetPoint("CENTER", r.rankBox, "CENTER")
+	r.ringI:SetPoint("CENTER", r.rankBox, "CENTER")
 	r.pRing = disc(r, 28, "ARTWORK", 0)
 	r.portrait = r:CreateTexture(nil, "ARTWORK", nil, 2)
 	r.portrait:SetSize(24, 24)
@@ -774,7 +774,7 @@ local function setupRow(r, s, h)
 	if s.rank then
 		r.rank:SetWidth(18)
 		r.rank:SetJustifyH("CENTER")
-		r.rank:SetPoint("CENTER", r.medal, "CENTER", 0, 0)
+		r.rank:SetPoint("CENTER", r.rankBox, "CENTER", 0, 0)
 		x = 24
 	elseif s.when then
 		r.rank:SetWidth(34)
@@ -872,14 +872,14 @@ local function snapRanks()
 			local inner = size - 2 * math.max(1, math.floor(2 / px + 0.5)) * px
 			local x0 = whole(left + 9 - size / 2)
 			local y0 = whole((top + bottom) / 2 + size / 2)
-			r.medal:ClearAllPoints()
-			r.medal:SetPoint("TOPLEFT", r, "TOPLEFT", x0 - left, y0 - top)
-			r.medal:SetSize(size, size)
+			r.rankBox:ClearAllPoints()
+			r.rankBox:SetPoint("TOPLEFT", r, "TOPLEFT", x0 - left, y0 - top)
+			r.rankBox:SetSize(size, size)
 			r.ringO:SetSize(size, size)
 			r.ringI:SetSize(inner, inner)
 			r.rank:ClearAllPoints()
 			r.rank:SetWidth(size)
-			r.rank:SetPoint("CENTER", r.medal, "CENTER", whole(r.rank.nudge or 0), whole(DIGIT_DROP))
+			r.rank:SetPoint("CENTER", r.rankBox, "CENTER", whole(r.rank.nudge or 0), whole(DIGIT_DROP))
 		end
 	end
 end
@@ -2073,6 +2073,11 @@ local function makeMoneyInput(parent)
 	return m
 end
 
+-- The game runs a popup's text through string.format, so a % in a name has to be doubled.
+function UI.PopupText(fmt, ...)
+	return (fmt:format(...):gsub("%%", "%%%%"))
+end
+
 -- Marking a spy's reward paid, from a click on its row: asks first, as it can't be undone.
 function UI.ConfirmSpyPaid(id)
 	local b, c = SG.db.bounties[id], SG.db.claims[id]
@@ -2087,8 +2092,8 @@ function UI.ConfirmSpyPaid(id)
 		end,
 	}
 	StaticPopupDialogs.SMOKINGGNOMES_SPY_PAID = dialog
-	dialog.text = ("Mark the %s reward for %s as paid to %s?\n\nOnly once you've mailed it."):format(
-		SG.rewardText(b.reward), b.target, SG.shortName(c.claimer)):gsub("%%", "%%%%")
+	dialog.text = UI.PopupText("Mark the %s reward for %s as paid to %s?\n\nOnly once you've mailed it.",
+		SG.rewardText(b.reward), b.target, SG.shortName(c.claimer))
 	StaticPopup_Show("SMOKINGGNOMES_SPY_PAID", nil, nil, id)
 end
 
@@ -2113,9 +2118,9 @@ function UI.ConfirmHire(name, strike)
 	StaticPopupDialogs.SMOKINGGNOMES_HIRE = dialog
 	local who, by = SG.shortName(h.recruit), SG.shortName(h.recruiter)
 	if strike then
-		dialog.text = ("Strike %s from %s's hires?\n\nFor an alt, or someone who wasn't really recruited. It won't count."):format(who, by)
+		dialog.text = UI.PopupText("Strike %s from %s's hires?\n\nFor an alt, or someone who wasn't really recruited. It won't count.", who, by)
 	else
-		dialog.text = ("Approve %s as %s's hire?\n\nA real recruit, not an alt, still in the guild after 7 days. It counts toward the recruiting goals."):format(who, by)
+		dialog.text = UI.PopupText("Approve %s as %s's hire?\n\nA real recruit, not an alt, still in the guild after 7 days. It counts toward the recruiting goals.", who, by)
 	end
 	StaticPopup_Show("SMOKINGGNOMES_HIRE", nil, nil, { name = h.recruit, strike = strike })
 end
@@ -3648,9 +3653,9 @@ function UI.ContestAction()
 	}
 	StaticPopupDialogs.SMOKINGGNOMES_CONTEST_END = dialog
 	if s == "live" then
-		dialog.text = ("End the %s now?\n\nKills from now on don't count. The winner is named in 2 minutes."):format(C.Name(c))
+		dialog.text = UI.PopupText("End the %s now?\n\nKills from now on don't count. The winner is named in 2 minutes.", C.Name(c))
 	else
-		dialog.text = ("Call off the %s?\n\nIt hasn't started yet. Everyone gets a popup."):format(C.Name(c))
+		dialog.text = UI.PopupText("Call off the %s?\n\nIt hasn't started yet. Everyone gets a popup.", C.Name(c))
 	end
 	StaticPopup_Show("SMOKINGGNOMES_CONTEST_END")
 end
@@ -3793,7 +3798,7 @@ function UI.ConfirmContestPaid(id)
 		end,
 	}
 	StaticPopupDialogs.SMOKINGGNOMES_CONTEST_PAID = dialog
-	dialog.text = ("Mark the %dg prize for the %s as paid to %s?\n\nThey get a popup to check their mailbox."):format(
+	dialog.text = UI.PopupText("Mark the %dg prize for the %s as paid to %s?\n\nThey get a popup to check their mailbox.",
 		c.prize, ns.Contest.Name(c), SG.shortName(c.winner))
 	StaticPopup_Show("SMOKINGGNOMES_CONTEST_PAID", nil, nil, id)
 end

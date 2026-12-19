@@ -764,9 +764,15 @@ local function scanNameplates()
 end
 
 function Gank.Init()
-	build()
-	Gank.ApplyLook()
-	Gank.Refresh()
+	-- The panel holds secure buttons, which can't be set up in combat: after a /reload
+	-- mid-fight it's built when the fight ends (PLAYER_REGEN_ENABLED below).
+	if InCombatLockdown() then
+		pending = true
+	else
+		build()
+		Gank.ApplyLook()
+		Gank.Refresh()
+	end
 	local f = CreateFrame("Frame")
 	f:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 	f:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
@@ -825,6 +831,9 @@ function Gank.Init()
 		elseif event == "PLAYER_TARGET_CHANGED" then
 			check("target")
 		elseif event == "PLAYER_REGEN_ENABLED" then
+			if not hud then
+				build()
+			end
 			if pending then
 				Gank.Refresh()
 			end
