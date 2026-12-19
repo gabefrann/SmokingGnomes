@@ -70,6 +70,10 @@ News.NOTES = {
 			"Survey tab: hovering it works for multi-tick voters.",
 			"Hunt and contest forms open in company gold.",
 			"Column headings print in full: REWARD, not REWA.",
+			"The medal no longer covers the rank number.",
+			"Logging in doesn't reveal your alts' hours.",
+			"Forged messages can't fake chat lines.",
+			"Gank panel works after a mid-fight /reload.",
 		},
 	},
 	{
